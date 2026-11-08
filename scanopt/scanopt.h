@@ -80,7 +80,7 @@ typedef struct {
 #define SO_FLAG       (SO_VAL_SET   | SO_DUP_OVERWRITE)
 #define SO_NFLAG      (SO_VAL_UNSET | SO_DUP_OVERWRITE)
 #define SO_COUNTER    (SO_VAL_COUNT | SO_DUP_OVERWRITE)
-#define SO_APPEND     (SO_VAL_TEXT  | SO_DUP_APPEND)
+#define SO_ARRAY      (SO_VAL_ARRAY | SO_DUP_APPEND)
 ////
 #define SO_ARG        (SO_VAL_TEXT  | SO_DUP_OVERWRITE)
 #define SO_OPTIONAL   (SO_VAL_TEXT  | SO_DUP_OVERWRITE)

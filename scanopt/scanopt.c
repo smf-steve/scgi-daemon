@@ -299,17 +299,13 @@ extern int scanopt_scan(scanopt_t instance, int argc, char *argv[]) {
         break;
 
       case SO_DUP_OVERWRITE:
+      case SO_DUP_APPEND:
         define_option(item, complement, optarg);
         break;
 
       case SO_DUP_IGNORE:
         // skipping/ignoring the duplicate
         fprintf(stderr, "Warning duplicate use of --%s\n", SO_OPTION_NAME(item));
-        break;
-
-      case SO_DUP_APPEND:
-        item->argArray[item->count] = optarg;
-        assert(item->count < SO_DUP_MAX );
         break;
   
       default:
@@ -392,7 +388,9 @@ extern int scanopt_next(scanopt_t instance) {
     // default as a regular text based argument.
     item->optval.sVal = item->optarg;
   } else {
-    assign_variable(item, (void *) item->variable->address);
+    if (item->variable->address != NULL) {
+      assign_variable(item, (void *) item->variable->address);
+    }
     assign_variable(item, (void *) &(item->optval));
   }
 
@@ -849,10 +847,13 @@ static void define_option(option_t *item, int complement, char *value) {
       }
       // merge;
 
-     case SO_ARG_REQUIRED:
-      if ((SO_VARIABLE_TYPE(item) == SO_VAL_COUNT)) {
+    case SO_ARG_REQUIRED:
+      // Note: an optional value, by definition, is present
+      // when we have either SO_VAL_COUNT or SO_VAL_ARRAY
+      // Validated within scanopt_validate.
+      if (SO_VARIABLE_TYPE(item) == SO_VAL_COUNT) {
         item->optval.iVal = item->optval.iVal + atoi(value);
-      } 
+      }
       item->optarg = value;
       break;
       
@@ -861,11 +862,12 @@ static void define_option(option_t *item, int complement, char *value) {
       break;
   }
 
-  // this needs to be moved, it is for only first
-  // this function was re-factored not to be ONLY first
-  if (SO_IS_DUP_APPEND(item)) {
-    item->argArray[0] = value;
+  if ((SO_VARIABLE_TYPE(item) == SO_VAL_ARRAY)   ||
+      (SO_VARIABLE_DUP(item)  == SO_DUP_APPEND)) {
+    item->argArray[item->count-1] = value;
+    assert(item->count < SO_DUP_MAX);
   }
+
   return;
 }
 
@@ -896,6 +898,7 @@ static void assign_variable(option_t *item, void *address) {
   char *val = item->optarg;
 
   assert(item->variable != NULL);
+  assert(address != NULL);
 
   switch (SO_VARIABLE_TYPE(item)) {
     case SO_VAL_TEXT:   (* (char **) address) = (char *) val; break;
