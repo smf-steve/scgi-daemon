@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <stdbool.h>
 #include <assert.h>
 
@@ -23,19 +24,19 @@
 //   - an extension of such variables
 // from getopt_long
 
-extern char        *optarg;
-extern int         optind;     // ineffective
-extern int         optopt;     // ineffective
-extern int         optreset;  
+extern char            *optarg;
+extern int             optind;     // ineffective
+extern int             optopt;     // ineffective
+extern int             optreset;  
 
-extern char        *optname;
-extern int         optmax;
-extern opt_value_t optval;
+extern char            *optname;
+extern int             optmax;
+extern scanopt_value_t optval;
 
-char              *optname;
-extern char       *optarg;
-int               optcount = 0;
-opt_value_t       optval;
+char                   *optname;
+extern char            *optarg;
+int                    optcount = 0;
+scanopt_value_t        optval;
 
 
 #define SO_DEFINE_NAME(names) ((names->longName != NULL) ? names->longName : \
@@ -59,12 +60,14 @@ opt_value_t       optval;
 #define SO_NAME(item, tag)    (item->names->tag)
 
 // scanopt_variables_t *variable;
-#define SO_VARIABLE_TYPE(item) ((item->variable == NULL)? SO_VAL_NULL : (SO_VAL_TYPE(item->variable->type)))
-#define SO_VARIABLE_DUP(item)  ((item->variable == NULL)? SO_DUP_DEFAULT : (SO_DUP_TYPE(item->variable->type)))
-#define SO_INIT_VAL(item)      ((item->variable == NULL)? NULL : (item->variable->initValue))
-#define SO_DEFAULT_VAL(item)   ((item->variable == NULL)? NULL : (item->variable->defaultValue))
+#define SO_VARIABLE_TYPE(item)     ((item->variable == NULL)? SO_VAL_NULL : (SO_VAL_TYPE(item->variable->type)))
+#define SO_VARIABLE_ADDRESS(item)  ((item->variable == NULL)? NULL : item->variable->address)
+#define SO_VARIABLE_DUP(item)      ((item->variable == NULL)? SO_DUP_DEFAULT : (SO_DUP_TYPE(item->variable->type)))
+#define SO_INIT_VAL(item)          ((item->variable == NULL)? NULL : (item->variable->initValue))
+#define SO_DEFAULT_VAL(item)       ((item->variable == NULL)? NULL : (item->variable->defaultValue))
 
-#define SO_IS_OPTION_ROOT(item)     (SO_OPTION_TYPE(item) == SO_TYPE_ROOT)
+#define SO_IS_OPTION_ROOT(item)     (SO_OPTION_TYPE(item) == SO_TYPE_BASIC)
+#define SO_IS_OPTION_BASIC(item)    (SO_OPTION_TYPE(item) == SO_TYPE_BASIC)
 #define SO_IS_OPTION_SYN(item)      (SO_OPTION_TYPE(item) == SO_TYPE_SYN)
 #define SO_IS_OPTION_COMP(item)     (SO_OPTION_TYPE(item) == SO_TYPE_COMP)
 
@@ -90,15 +93,15 @@ typedef struct {
   scanopt_variable_t *variable;
 
   // Working data:
-  opt_value_t optval;                   // The optarg converted to the appropriate type
-  char        *optarg;                 // The actual text string provided on the command line, subject to overwriting
-  char        *argArray[SO_DUP_MAX];   // argv-style array of values
-  int         count;                   // command-line reference count
+  scanopt_value_t optval;                 // The optarg converted to the appropriate type
+  char           *optarg;                 // The actual text string provided on the command line, subject to overwriting
+  char           *argArray[SO_DUP_MAX];   // argv-style array of values
+  int            count;                   // command-line reference count
 } option_t;
 
 
 struct scanopt_instance_t {
-  opt_value_t   value;   
+  scanopt_value_t   value;       // currently not used
   int           max;
   int           count;
   int           onDup;
@@ -120,12 +123,6 @@ static void define_option(option_t *item, int complement, char *value);
 
 static void create_optstring(char *opt_string, int length, option_t options[]);
 // generates the short form optstring as per `getopt_long`
-//   e.g., "b:c::d:e:fhl:p:s:e:w:vV"
-//
-//   prepend ":" to suppress error messages
-//   then have a rule to handle ":+"
-//      ":" silent mode
-//      "+" stop at first non-option argument
 
 static void create_longopt_struct(struct option *long_opt, int length, option_t options[]);
 // generates the struct option as per `getopt_long`
@@ -135,8 +132,10 @@ static void create_longopt_string(char *opt_string, int length, option_t options
 //   e.g., "flag,required:,optional::, ...."
 
 
-static void apply_env(option_t *item);
-
+// returns true if an env was applied
+static int apply_env(option_t *item);
+static int define_env(option_t *item, option_t options[]);
+static int finalize_option(option_t *item, scanopt_result_t *result);
 
 ///////////////////////////////////////////////
 
@@ -158,7 +157,7 @@ extern scanopt_t scanopt_create(int size) {
   // The rest do not need to be initialized, since `calloc`
   // was used to allocate the spaces--all are zeros
   // for (int i = 0; i <= size; i++) {
-  //   instance -> options[i].id = 0;
+  //   instance->options[i].id = 0;
   // }
 
   return instance;
@@ -317,7 +316,74 @@ extern int scanopt_scan(scanopt_t instance, int argc, char *argv[]) {
 }
 
 
-extern int scanopt_next(scanopt_t instance) {
+extern int scanopt_get(scanopt_t instance, int id, scanopt_result_t *results) {
+  option_t *options = instance->options;
+  int      optmax = instance->max;  // ???
+
+  option_t *item;
+  int      complement;
+
+  item = options;
+  for (; item->id != 0; item ++) {
+    if (item->id == id) break;
+  }
+
+  if (item->id != id) return -1;
+  if (!SO_IS_OPTION_ROOT(item)) return -1;
+
+  if (item->count == 0) define_env(item, options);
+
+  if (item->count == 0) return -1;
+
+  return finalize_option(item, results);
+}
+
+static int finalize_option(option_t *item, scanopt_result_t *result) {
+
+  assert(SO_IS_OPTION_ROOT(item));
+
+  // Here we assign the value to the variable
+  assign_variable(item, (void *) &(item->optval));
+  if (item->variable->address != NULL) {
+    assign_variable(item, (void *) item->variable->address);
+  }
+
+  if (result != NULL) {
+    result->id       = item->id;
+    result->optname  = SO_OPTION_NAME(item);
+    result->optarg   = item->optarg;
+    result->optval   = item->optval;
+    result->optcount = item->count;
+  }
+  
+  optarg = item->optarg;   // to be compatible with getopt_long
+  return item->id; 
+}
+
+//next: we have four options:
+//
+//1. return nothing -- 
+//   assumption that all options have variables, and this
+//   will set all variables
+//
+//1. return defined -- but no variables
+//   assumption tht some options might not have a variable so return them
+//
+//1. return defined -- but with variables
+//   assumption, work just like getopt_long
+//
+//1. return all --
+//   assumption, want to see if an env variable has been defined
+//   for a Complement or SYN
+//   you can use get for that...
+//
+//   but here the order will be perturbed
+//
+
+
+
+
+extern int scanopt_next(scanopt_t instance, int mode, scanopt_result_t *results) {
   option_t *options = instance->options;
   int      optmax = instance->max;
 
@@ -367,39 +433,43 @@ extern int scanopt_next(scanopt_t instance) {
     //    break;
     // } while (true);
 
+///////////////////
+
   do {
+    option_t *leaf;
+
     item = options+current_index; current_index++;
+    memset(results, 0, sizeof(scanopt_result_t));
 
     if (item->id == 0) return -1;
 
-    // Information is stored on the root
-    // So never return anything that is NOT associated with the root
+    // If this is not a root item, continue to the next option
     if (SO_IS_OPTION_SYN(item)) continue;
     if (SO_IS_OPTION_COMP(item)) continue;
 
-    if (item->count == 0) apply_env(item);
-      // Should this be moved up before the continues
+    if (item->count == 0) define_env(item, options);
 
-  } while (item->count == 0);
+    assert(SO_IS_OPTION_ROOT(item));
 
+    if (item->count != 0) finalize_option(item, results);
 
+    switch (mode) {
+      case SO_NEXT_RETURN_NOVAR:
+         if (SO_VARIABLE_ADDRESS(item) != NULL) continue;
+         /* merge */
 
-  if (item->variable == NULL) {
-    // default as a regular text based argument.
-    item->optval.sVal = item->optarg;
-  } else {
-    if (item->variable->address != NULL) {
-      assign_variable(item, (void *) item->variable->address);
+      case SO_NEXT_RETURN_DEFINED: 
+         if (item->count != 0) return item->id;
+         break;
+
+      case SO_NEXT_RETURN_NONE: 
+         break;
+
     }
-    assign_variable(item, (void *) &(item->optval));
-  }
+  } while (true);
 
-  optname  = SO_OPTION_NAME(item);
-  optarg   = item->optarg;
-  optval   = item->optval;
-  optcount = item->count;
-  
-  return item->id; 
+  assert(false);
+  return -1;
 }
 
   
@@ -744,6 +814,10 @@ extern void scanopt_apply_environment(scanopt_t instance) {
   option_t *options = instance->options;
   option_t *item;
 
+   // scanopt_apply_env has to be modified to
+    // apply the env of leaf options (i.e., no root)
+
+
   for (int i = 0; options[i].id != 0; i++) {
     item = options+i;
 
@@ -803,13 +877,9 @@ static option_t *find_shortName(int ch, option_t options[]) {
 }
 
 
-
-
 ///////////////////////////////////////////////////////
 // STATIC Support Functions
 ///////////////////////////////////////////////////////
-
-// Defines item->optarg = value;
 static void define_option(option_t *item, int complement, char *value) {
   // Update the 'value' base upon
   //   case
@@ -850,7 +920,7 @@ static void define_option(option_t *item, int complement, char *value) {
     case SO_ARG_REQUIRED:
       // Note: an optional value, by definition, is present
       // when we have either SO_VAL_COUNT or SO_VAL_ARRAY
-      // Validated within scanopt_validate.
+      // which is validated within scanopt_validate.
       if (SO_VARIABLE_TYPE(item) == SO_VAL_COUNT) {
         item->optval.iVal = item->optval.iVal + atoi(value);
       }
@@ -872,14 +942,53 @@ static void define_option(option_t *item, int complement, char *value) {
 }
 
 // Defines item->optarg = ENV, 
-static void apply_env(option_t *item) {
+
+static int define_env(option_t *item, option_t options[]) {
+  option_t *leaf;
+  int      complement;
+  int      leaf_type;
+
+  assert(item->count == 0);
+
+  if (apply_env(item)) return true;
+ 
+  for (leaf=options; leaf->id != 0; leaf++) {
+    if (SO_IS_OPTION_ROOT(leaf)) continue;
+    if (SO_OPTION_ROOT(leaf) != item->id) continue;
+    
+    ////
+    // Apply the SO_COMPLEMENT or SO_SYNONYM Environment Variable
+    //     Need to temporarily make the type of the leaf item 
+    //     to the root item.
+    leaf_type = leaf->names->type;
+    leaf->names->type = item->names->type;
+    if (apply_env(leaf)) {
+      leaf->names->type = leaf_type;
+      //leaf->count = 1;  
+      // we want to keep track that it was applied
+
+      complement = SO_IS_OPTION_COMP(leaf);
+
+      item->count++;
+      define_option(item, complement, leaf->optarg);
+
+      return true;
+    }
+    // Reset the SO_COMPLEMENT or SO_SYNONYM Environment Variable
+    leaf->names->type = leaf_type;
+    leaf->count = 0;
+    ////
+
+  }
+  return false;
+}
+
+static int apply_env(option_t *item) {
 
   char * envName;
   int complement = false;
 
-  // need to determine what to do with a complement env
-  // either: a complement item can't have a env, ignore or error
-  // or: we apply, and the last one wins
+  assert(item->count == 0);
 
   envName = SO_NAME(item, envName);
 
@@ -888,12 +997,14 @@ static void apply_env(option_t *item) {
     if (value != NULL) {
       item->count++;
       define_option(item, complement, value);
+      return true;
     }
   }
+  return false;
 }
 
-static void assign_variable(option_t *item, void *address) {
 
+static void assign_variable(option_t *item, void *address) {
   int  type;
   char *val = item->optarg;
 
@@ -924,16 +1035,15 @@ static void assign_variable(option_t *item, void *address) {
 }
 
 
-
-
 static void create_optstring(char *opt_string, int length, option_t options[]) {
+  // Example generated opt_string: ":+b:c::d:e:fhl:p:s:e:w:vV"
+  //
+  // prepend ":" to suppress error messages
+  // prepend "+" to stop after first non-option argument
+
   int x; // index into opt_string
   int i; // index into options
   scanopt_names_t *names;
-
-  // generates the `optstring` as per the `getopt` utility
-  // which is identical to the `getopt_long` C API
-  // e.g.,  "b:c::d:e:fhl:p:s:e:w:vV"
 
   opt_string[0] = '+';  // halt on first non-option argument
   opt_string[1] = ':';  // suppress error messages
@@ -964,7 +1074,6 @@ static void create_longopt_struct(struct option *long_opt, int length, option_t 
 
   int x; // index into long_opt
   int i; // index into options
-
   int id;
   int type;
 

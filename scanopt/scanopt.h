@@ -47,11 +47,11 @@ typedef struct {
 //    type =  00 00 00 xx  : SO_TYPE_BASIC:  xx is the ARG_TYPE
 //    type =  xx 00 00 00  : !SO_TYPE_BASIC: xx determines syn or comp
 
-#define SO_SYNONYM(name) (SO_TYPE_SYN | name)
-#define SO_SYN(name) SO_SYNONYM(name)
+#define SO_SYNONYM(id) (SO_TYPE_SYN | id)
+#define SO_SYN(id) SO_SYNONYM(id)
 
-#define SO_COMPLEMENT(variable) (SO_TYPE_COMP | variable)
-#define SO_COMP(variable) SO_COMPLEMENT(variable)
+#define SO_COMPLEMENT(id) (SO_TYPE_COMP | id)
+#define SO_COMP(id) SO_COMPLEMENT(id)
 
 #define SO_TYPE_BASIC      (0x00 << 24)
 #define SO_TYPE_SYN        (0x80 << 24)
@@ -77,24 +77,25 @@ typedef struct {
 //   - the mode for dealing with duplicative usage of an option
 
 // Common variable types
+////  The three default
+#define SO_ARG        (SO_VAL_TEXT  | SO_DUP_OVERWRITE)
+#define SO_OPTIONAL   (SO_VAL_TEXT  | SO_DUP_OVERWRITE)
+#define SO_NONE       (SO_VAL_NULL  | SO_DUP_OVERWRITE)
+////  The extended types
 #define SO_FLAG       (SO_VAL_SET   | SO_DUP_OVERWRITE)
 #define SO_NFLAG      (SO_VAL_UNSET | SO_DUP_OVERWRITE)
 #define SO_COUNTER    (SO_VAL_COUNT | SO_DUP_OVERWRITE)
 #define SO_ARRAY      (SO_VAL_ARRAY | SO_DUP_APPEND)
-////
-#define SO_ARG        (SO_VAL_TEXT  | SO_DUP_OVERWRITE)
-#define SO_OPTIONAL   (SO_VAL_TEXT  | SO_DUP_OVERWRITE)
-#define SO_NONE       (SO_VAL_NULL  | SO_DUP_OVERWRITE)
 
 // Basic variable types
-#define SO_VAL_TEXT        (0x0000) // Text
+#define SO_VAL_TEXT        (0x0000)
 #define SO_VAL_NULL        (0x0000)
 #define SO_VAL_DEFAULT     (0x0000)
-////   Associated with NO ARGS
+////  Associated with NO ARGS
 #define SO_VAL_SET         (0x0010)  // Sets the value (to 1)
 #define SO_VAL_UNSET       (0x0020)  // Clears the value (to 0)
 #define SO_VAL_COUNT       (0x0030)  // Holds a count value
-//// Associated with required and optional ARGS
+////  Associated with required and optional ARGS
 #define SO_VAL_INT         (0x0040)
 #define SO_VAL_LONG        (0x0050)
 #define SO_VAL_FLOAT       (0x0060)
@@ -114,19 +115,19 @@ typedef struct {
 // Usage (--help) Information
 typedef struct {
   int      id;
-  char     *format;         // e.g., "number", default "arg"
-  char     *text;
+  char     *format; // Format of the argument, e.g., "num" in --option num
+  char     *text;   // Text description of the options
 } scanopt_usage_t; 
 
 
 typedef union  {
-  char * sVal;
-  int    iVal;
-  long   lVal;
-  float  fVal;
-  double dVal;
-  char **aVal;
-} opt_value_t;
+  char * sVal;  // string
+  int    iVal;  // int
+  long   lVal;  // long
+  float  fVal;  // float
+  double dVal;  // double
+  char **aVal;  // array
+} scanopt_value_t;
 
 /////////////////////////////////////////
 
@@ -139,16 +140,19 @@ typedef union  {
 // Each defined after each call to scanopt_next
 
 // Reassertion:
-extern char       *optarg;
-extern int        optind;     // ineffective
-extern int        optopt;     // ineffective
-extern int        optreset;  
+extern char            *optarg;
+extern int             optind;     // ineffective
+extern int             optopt;     // ineffective
+extern int             optreset;  
 
-// Extension:
-extern char        *optname;   // the name of the option
-extern char        *optarg;    // the text of the option's argument
-extern opt_value_t optval;   // the converted value of 
-extern int         optcount;   // the number of times the option was used
+typedef struct {
+  // Extension:
+  int             id;
+  int             optcount;   // the number of times the option was used
+  char            *optname;   // the name of the option
+  char            *optarg;    // the text of the option's argument
+  scanopt_value_t optval;     // the converted value of 
+} scanopt_result_t;
 
 
 
@@ -164,19 +168,19 @@ extern void scanopt_destroy(scanopt_t instance);
 extern int  scanopt_scan(scanopt_t instance, int argc, char *argv[]);
 extern void scanopt_apply_environment(scanopt_t instance);
 
-extern int  scanopt_next(scanopt_t instance);
+extern int  scanopt_next(scanopt_t instance, int mode, scanopt_result_t *result);
 #define SO_ID_ERROR     (0xffff)
 
 //extern int  scanopt_next(scanopt_t instance, int mode);
 
-#define SO_NEXT_RETURN_USED  (0)   // options used on the command line
+#define SO_NEXT_RETURN_DEFINED  (0)   // options used on the command line
   // options that appeared on the command line or as an ENV variable
   // but not necessarily those that were provided with an initial value
 
 #define SO_NEXT_RETURN_NOVAR (1)   
   // excludes those options that have a variable 
 
-#define SO_NEXT_RETURN_ALL   (2)  // 
+#define SO_NEXT_RETURN_NONE   (2)  // 
 
 
 // Usage related Functions
