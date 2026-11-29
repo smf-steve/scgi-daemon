@@ -15,6 +15,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include <assert.h>
+#include <sys/errno.h>
 
 #include <getopt.h>
 #include "scanopt.h"
@@ -39,7 +40,9 @@ int                    optcount = 0;
 scanopt_value_t        optval;
 
 
-#define SO_DEFINE_NAME(names) ((names->longName != NULL) ? names->longName : \
+#define isEmptyString(s)  (s[0] == '\0')
+
+#define SO_DEFINE_NAME(names) ((names->longName != NULL)? names->longName : \
                               ((names->envName  != NULL)? names->envName : names->shortName))
 
 // scanopt_names_t *names;
@@ -63,13 +66,15 @@ scanopt_value_t        optval;
 #define SO_VARIABLE_TYPE(item)     ((item->variable == NULL)? SO_VAL_NULL : (SO_VAL_TYPE(item->variable->type)))
 #define SO_VARIABLE_ADDRESS(item)  ((item->variable == NULL)? NULL : item->variable->address)
 #define SO_VARIABLE_DUP(item)      ((item->variable == NULL)? SO_DUP_DEFAULT : (SO_DUP_TYPE(item->variable->type)))
-#define SO_INIT_VAL(item)          ((item->variable == NULL)? NULL : (item->variable->initValue))
-#define SO_DEFAULT_VAL(item)       ((item->variable == NULL)? NULL : (item->variable->defaultValue))
+#define SO_VARIABLE_INIT(item)     ((item->variable == NULL)? NULL : (item->variable->initValue))
+#define SO_VARIABLE_DEFAULT(item)  ((item->variable == NULL)? NULL : (item->variable->defaultValue))
 
-#define SO_IS_OPTION_ROOT(item)     (SO_OPTION_TYPE(item) == SO_TYPE_BASIC)
-#define SO_IS_OPTION_BASIC(item)    (SO_OPTION_TYPE(item) == SO_TYPE_BASIC)
-#define SO_IS_OPTION_SYN(item)      (SO_OPTION_TYPE(item) == SO_TYPE_SYN)
-#define SO_IS_OPTION_COMP(item)     (SO_OPTION_TYPE(item) == SO_TYPE_COMP)
+#define SO_IS_VARIABLE_FLAG(item)  ((item->variable->type == SO_FLAG) || (item->variable->type == SO_NFLAG))
+
+#define SO_IS_OPTION_ROOT(item)        (SO_OPTION_TYPE(item) == SO_TYPE_BASIC)
+#define SO_IS_OPTION_BASIC(item)       (SO_OPTION_TYPE(item) == SO_TYPE_BASIC)
+#define SO_IS_OPTION_SYNONYM(item)     (SO_OPTION_TYPE(item) == SO_TYPE_SYN)
+#define SO_IS_OPTION_COMPLEMENT(item)  (SO_OPTION_TYPE(item) == SO_TYPE_COMP)
 
 // definitions associated the variable->type
 #define SO_VAL_TYPE(type)  (type & 0x00f0)
@@ -96,8 +101,40 @@ typedef struct {
   scanopt_value_t optval;                 // The optarg converted to the appropriate type
   char           *optarg;                 // The actual text string provided on the command line, subject to overwriting
   char           *argArray[SO_DUP_MAX];   // argv-style array of values
-  int            count;                   // command-line reference count
+  int            optcount;                // command-line reference count
+  char           *optenv;                 // the env used to define the option
 } option_t;
+
+/*
+
+finalize is only called via
+   _get
+   _next
+
+if env has not been consulted:  optenv=NULL
+if env has been consulted: either
+  optenv = ""
+  optenv = "{}"
+  
+if the option is defined
+   if defined by an env
+   then optcount == 1 and optenv = "{env}"
+
+if the option is defined
+   if NOT defined by an env
+   then optcount !=0 and optenv == "";
+
+if the option is NOT defined
+  then optcount == 0 and optenv == "";
+
+
+
+
+scanopt_result_t.optenv is
+   NULL if NO env was used
+   {env} if it was used  (btw optcount will be 1)
+
+*/
 
 
 struct scanopt_instance_t {
@@ -197,8 +234,8 @@ extern scanopt_t scanopt_new(scanopt_names_t names[], scanopt_usage_t usage[], s
       if (item->argArray[i] == NULL)  break;
       item->argArray[i] = NULL;
     }
-    item->count = 0;
-    item->optarg = SO_INIT_VAL(item);
+    item->optcount = 0;
+    item->optarg = SO_VARIABLE_INIT(item);
   }
   return instance;
 }
@@ -269,18 +306,18 @@ extern int scanopt_scan(scanopt_t instance, int argc, char *argv[]) {
     //////////////////////////////////////////////
 
     assert(item->id != 0);
-    assert(!SO_IS_OPTION_SYN(item));
+    assert(!SO_IS_OPTION_SYNONYM(item));
 
     complement = false;
-    if (SO_IS_OPTION_COMP(item)) {
+    if (SO_IS_OPTION_COMPLEMENT(item)) {
       item = find_id(SO_OPTION_ROOT(item), options);
       complement = true;
     }
-    item->count++;
+    item->optcount++;
 
     //////////////////////////////////////////////
     // First use of the option
-    if (item->count == 1) {
+    if (item->optcount == 1) {
       instance->count++;
       define_option(item, complement, optarg);
       continue;
@@ -329,23 +366,39 @@ extern int scanopt_get(scanopt_t instance, int id, scanopt_result_t *results) {
   }
 
   if (item->id != id) return -1;
-  if (!SO_IS_OPTION_ROOT(item)) return -1;
 
-  if (item->count == 0) define_env(item, options);
+  if (!SO_IS_OPTION_ROOT(item)) {
+    return scanopt_get(instance, SO_OPTION_ROOT(item), results);
+  }
 
-  if (item->count == 0) return -1;
+  if (item->optcount == 0 && item->optenv == NULL)
+    define_env(item, options);
 
-  return finalize_option(item, results);
+  // the option does not have an assigned value
+  if (item->optcount == 0 && SO_VARIABLE_INIT(item) == NULL)
+    return -1;
+
+  finalize_option(item, results);
+  return item->id;
 }
 
 static int finalize_option(option_t *item, scanopt_result_t *result) {
+  // this may be called more than once for a particular
+  // item during program execution.
+  // it is okay, it just assigns the variable multiple times.
+  // we could refactor but it would require
+  // splitting this function and hosting the first part
+  // to be associated with define_env
 
   assert(SO_IS_OPTION_ROOT(item));
 
   // Here we assign the value to the variable
-  assign_variable(item, (void *) &(item->optval));
-  if (item->variable->address != NULL) {
-    assign_variable(item, (void *) item->variable->address);
+
+  if (item->variable != NULL) {
+    assign_variable(item, (void *) &(item->optval));
+    if (item->variable->address != NULL) {
+      assign_variable(item, (void *) item->variable->address);
+    }
   }
 
   if (result != NULL) {
@@ -353,7 +406,13 @@ static int finalize_option(option_t *item, scanopt_result_t *result) {
     result->optname  = SO_OPTION_NAME(item);
     result->optarg   = item->optarg;
     result->optval   = item->optval;
-    result->optcount = item->count;
+    result->optcount = item->optcount;
+    result->optenv   = item->optenv;
+   
+    if (result->optenv != NULL && result->optenv[0] == '\0') {
+      result->optenv = NULL;
+    }
+
   }
   
   optarg = item->optarg;   // to be compatible with getopt_long
@@ -443,27 +502,30 @@ extern int scanopt_next(scanopt_t instance, int mode, scanopt_result_t *results)
 
     if (item->id == 0) return -1;
 
-    // If this is not a root item, continue to the next option
-    if (SO_IS_OPTION_SYN(item)) continue;
-    if (SO_IS_OPTION_COMP(item)) continue;
+    if (! SO_IS_OPTION_ROOT(item)) continue;
 
-    if (item->count == 0) define_env(item, options);
+    if (item->optcount == 0 && item->optenv == NULL) 
+      define_env(item, options);
 
     assert(SO_IS_OPTION_ROOT(item));
 
-    if (item->count != 0) finalize_option(item, results);
+    // the option does not have an assigned value
+    if ((item->optcount == 0) && (SO_VARIABLE_INIT(item) == NULL))
+      continue;
 
+
+    finalize_option(item, results);
     switch (mode) {
       case SO_NEXT_RETURN_NOVAR:
          if (SO_VARIABLE_ADDRESS(item) != NULL) continue;
          /* merge */
 
       case SO_NEXT_RETURN_DEFINED: 
-         if (item->count != 0) return item->id;
+         return item->id;
          break;
 
       case SO_NEXT_RETURN_NONE: 
-         break;
+         continue;
 
     }
   } while (true);
@@ -636,149 +698,208 @@ extern void scanopt_set_ondup(scanopt_t instance, int value) {
 }
 
 
+#define CheckEmptyString(name, variable, value) \
+  if (isEmptyString(value)) { \
+    fprintf(stderr, "%s: %s name can't be the empty string\n", name, variable);\
+    isError = true; \
+  }
+
 
 extern void scanopt_validate(scanopt_t instance) {
-   // must have at least a longName, shortName, or envName
-   // shortName is a single character
-   // shortName does not use ':' nor '?'
-   // check id < 0
-   //   -- SO_COMPLEMENT:  SO_ARG_NONE with SO_VAL_SET or SO_VAL_UNSET
-   //       - id must be the opposite
 
-// check to see that SO_COMP() is present in the table
-// check to see that SO_SYN() is present in the table
-// names that are the null string
+// Things that are ignored / not checked
+//   superfluously defined variable or usage
+//   multiple envNames of SYN and COMP (order matters)
+//   uniqueness of names (order matters)
+//   types of init and default match variable type
+//   fields that are superfluous in some cases
 
-// SYN and COMP that have multiple envNames,
-// the order matters, so give warning if
-// more than one is provided (and are different).
+  option_t  *options = instance->options;
+  int       optmax   = instance->max;
 
-// args to variables->type is 0,1,2, or 0xFF...
-//an initial value of 1 if SET
-//an initial value of 0 if unset
+  option_t  *item;
+  option_t  *root_item;
 
-// SO_SYN only valid in names
-// SO_COMP only valid in variables
+  scanopt_names_t *names;
+  scanopt_variable_t *variable;
 
-   // ARG_TYPE Constraints
-   //  ARG_TYPE         VAL_TYPE      INITIAL        DEFAULT
-   //  no_argument,     SET | UNSET,  initial value
-   //  option_argument,           *,  initial value, default value
-   //  required_value,            *,  initial value
-  
-   // NOT checked: if (id > 0), it is unique within the options
-   // should we or should we not have an ENV
+  char name[20];
+  int isError = false;
 
- option_t  *options = instance->options;
- int       optmax   = instance->max;
-
- option_t  *item;
- option_t  *root_item;
-
- scanopt_names_t *names;
- scanopt_variable_t *variable;
-
- int isError = false;
-
- for (int i = 0; options[i].id != 0; i++ ) {
+  for (int i = 0; options[i].id != 0; i++ ) {
     item = options+i;
 
     names = item->names;
     variable = item->variable;
 
-    // NAMING CONSTRAINTS
-    if (names->longName == NULL && 
-        names->shortName == NULL &&
-        names->envName == NULL) {
-      fprintf(stderr, "Option #%d: Needs a name\n", item->id);
+    /////////////////////
+    // ID CONSTRAINTS
+    //   each ID must have a name
+    if (item->name == NULL) {
+      snprintf(name, 20, "Option #%d", item->id);
+      fprintf(stderr, "%s: Needs a name\n", name);
       isError = true;
+    } else {
+      strncpy(name, item->name, 20);
     }
-    if (names->longName != NULL && names->longName[0] == '\0') {
-      fprintf(stderr, "Option #%d: Long name can't be \"\"\n", item->id);
-      isError = true;
-    }
-    if (names->envName != NULL &&  names->envName[0] == '\0') {
-      fprintf(stderr, "Option #%d: Environment name can't be \"\"\n", item->id);
+
+    //  Each ID must be a positive integer
+    if (item->id <= 0) {
+      fprintf(stderr, "%s: id must be a positive integer\n", name);
       isError = true;
     }
 
+    //  Each ID must be unique
+    if (find_id(item->id, item+1) != NULL) {
+      fprintf(stderr, "%s: must be unique id\n", name);
+      isError = true;
+    }
+
+    /////////////////////
+    // NAME CONSTRAINTS:
+    //   None of the names are empty string:
+    CheckEmptyString(name, "Long", names->longName);
+    CheckEmptyString(name, "Short", names->shortName);
+    CheckEmptyString(name, "Env", names->envName);
+
+    //   ShortName is a single character
+    //   ShortName can't start with ':' nor '?', '+', '-'
     if (names->shortName != NULL) {
+      if (names->shortName[1] != '\0') {
+        fprintf(stderr, "Option %s: Short name must be a single character\n", name);
+        isError = true;
+      }
       switch (names->shortName[0]) {
-        case '\0':
-          fprintf(stderr, "Option #%d: Short name can't be \"\"\n", item->id);
-          isError = true;
-          break;
-
         case '?':
         case ':':
-          fprintf(stderr, "Option #%d: Colon (:) nor Question (?) can not be used as an option\n", item->id);
+        case '-':
+        case '+':
+          fprintf(stderr, "Option %s: Invalid character (%c) used as a short option\n", name, names->shortName[0]);
           isError = true;
-          break;
-
-        default:
-          if (names->shortName[1] != '\0') {
-            fprintf(stderr, "Option #%d: Short name must be a single character\n", item->id);
-            isError = true;
-          }
-          break;
+          break;  
       }
     }
 
-   
-    // COMPLEMENT CONSTRAINTS
-    if (item->id < 0) {
-      if (names->type != SO_ARG_NONE) {
-        fprintf(stderr,"Option \"%s\" must have no arguments\n", SO_OPTION_NAME(item));
-        isError = true;
-      }
-
-      root_item = find_id(- options[i].id, options);
-      if (root_item->id == 0) {
-        fprintf(stderr, "Option \"%s\": Does not have a complement\n", SO_OPTION_NAME(item));
-        isError = true;
-      }
-      
-      switch (SO_VARIABLE_TYPE(item)) {
-        // perhaps the complement must NOT HAVE any data defined
-        case SO_VAL_SET:
-          if (SO_VARIABLE_TYPE(root_item) != SO_VAL_UNSET) {
-            fprintf(stderr, "Option \"%s\": Improperly defined as a complement\n", SO_OPTION_NAME(root_item));
-            isError = true;
-          }
-          if (SO_DEFAULT_VAL(root_item) == NULL) {
-            fprintf(stderr, "Option \"%s\": Must be assigned an initial value\n", SO_OPTION_NAME(root_item));
-            isError = true;
-          }
-          break;
-
-        case SO_VAL_UNSET:
-          if (SO_VARIABLE_TYPE(root_item) != SO_VAL_SET) {
-            fprintf(stderr, "Option \"%s\": Improperly defined as a complement\n", SO_OPTION_NAME(root_item));
-            isError = true;
-          }
-          if (SO_INIT_VAL(root_item) == NULL) {
-            fprintf(stderr, "Option \"%s\": Must be assigned an initial value\n", SO_OPTION_NAME(root_item));
-            isError = true;
-          }          
+    /////////////////////
+    // NAME TYPE CONSTRIANTS
+    //  if basic type, value must be 0, 1, 2
+    //  otherwise: 
+    //     the variable entry is NULL
+    //     the root item must exist
+    if (SO_IS_OPTION_BASIC(item)) {
+      switch(SO_OPTION_ARG(item)) {
+        case SO_ARG_NONE:
+        case SO_ARG_OPTIONAL:
+        case SO_ARG_REQUIRED:
           break;
 
         default:
-          fprintf(stderr, "Option \"%s\": Improperly defined complement\n", SO_OPTION_NAME(item));
+          fprintf(stderr, "%s: has an invalid argument type\n", name);
           isError = true;
           break;
       }
+    } else {
+      // The root must exist
+      root_item = find_id(SO_OPTION_ROOT(item), item+1);
+      if (root_item == NULL) {
+        fprintf(stderr, "%s: must have a root option\n", name);
+        isError = true;
+      }
+      // The variable must be NULL
+      if (item->variable->id != 0) {
+        fprintf(stderr, "%s: must not have an associated variable entry\n", name);
+        isError = true;
+      }
+    }
 
-      if (SO_VARIABLE_DUP(root_item) != SO_DUP_OVERWRITE) {
-        fprintf(stderr, "Option \"%s\": Must use \"overwrite\" mode\n", SO_OPTION_NAME(root_item));
+    /////////////////////
+    // COMPLEMENT CONSTRIANTS:
+    //   arg type for both item and root must be SO_ARG_NONE
+    //   the root item variable type must be SO_FLAG or SO_NFLAG
+    if (SO_IS_OPTION_COMPLEMENT(item)) {
+      // Note root is defined..
+      // root = find_id(SO_OPTION_ROOT(item), item+1);
+
+      if (SO_OPTION_ARG(item) != SO_ARG_NONE){
+        fprintf(stderr, "%s: must not have an associated arguement.\n", name);
+        isError = true;
+      }
+      if (SO_OPTION_ARG(root_item) != SO_ARG_NONE){
+        fprintf(stderr, "%s: complement of option must not have an associated arguement.\n", name);
+        isError = true;
+      }
+
+      // is NULL a trip here
+      if (! SO_IS_VARIABLE_FLAG(root_item)) {
+        fprintf(stderr, "%s: complement of option must be defined as a flag.\n", name);
         isError = true;
       }
     }
     // END OF COMPLEMENT CONSTRAINTS
 
-    // ARG_TYPE CONSTRAINTS
+
+    // VARIABLE TYPE CONSTRAINTS
+    // SO_ARRAY: 
+    //   default: NULL
+    // SO_SET/SO_UNSET:  
+    //   init: NULL, 0, 1; with default=0/1
+    //   default: NULL
+    // SO_COUNT:  
+    //   init: NULL or an int; with default=0
+    //   default: NULL or an int; with default=1
+    switch (SO_VARIABLE_TYPE(item)) {
+      case SO_VAL_ARRAY:
+        if (SO_VARIABLE_DEFAULT(item) != NULL) {
+          fprintf(stderr, "%s: Array Type does not have a default value\n", SO_OPTION_NAME(root_item));
+          isError = true;
+        }
+        break;
+
+      case SO_VAL_COUNT:
+        if (SO_VARIABLE_INIT(item) == NULL) {
+          item->variable->initValue = "0";
+        }
+        // Convert to int otherwise error
+        if (SO_VARIABLE_DEFAULT(item) == NULL) {
+          item->variable->defaultValue = "1";
+        }
+        // convert to int otherwise error
+        break;
+
+      case SO_VAL_SET:
+        if (SO_VARIABLE_INIT(item) == NULL) {
+          item->variable->initValue = "0";
+        }
+        // merge;
+
+      case SO_VAL_UNSET:
+        if (SO_VARIABLE_INIT(item) == NULL) {
+          item->variable->initValue = "1";
+        }
+        {
+  // convert to init, otherwise error
+          fprintf(stderr, "%s: Initial value must be either 0 or 1\n", name);
+          isError = true;
+        }
+        if (SO_VARIABLE_DEFAULT(item) != NULL) {
+          fprintf(stderr, "error");
+        }
+        break;
+      default:
+        break;
+    }
+
+    // CROSS ARG_TYPE CONSTRAINTS
+    //  ARG_TYPE         VAL_TYPE      INITIAL        DEFAULT
+    //  no_argument,     SET | UNSET,  initial value
+    //  option_argument,           *,  initial value, default value
+    //  required_value,            *,  initial value
+    //
+    //  the default value is ignored, if not option_argument
+    //  if no_argument, initial value is valid on if SO_SET, UNSET, COUNT
     switch (SO_OPTION_ARG(item)) {
       case SO_ARG_REQUIRED:      
-        if (SO_DEFAULT_VAL(item) != NULL) {
+        if (SO_VARIABLE_DEFAULT(item) != NULL) {
           fprintf(stderr, "Error: superfluous default value assigned to: %s\n", SO_OPTION_NAME(item));
           isError = true;
         }
@@ -787,23 +908,26 @@ extern void scanopt_validate(scanopt_t instance) {
         break;
 
       case SO_ARG_NONE:
-        if (SO_DEFAULT_VAL(item) != NULL) {
-          fprintf(stderr, "Error: superfluous default value assigned to: %s\n", SO_OPTION_NAME(item));
+        if (SO_VARIABLE_DEFAULT(item) != NULL) {
+          fprintf(stderr, "%s: superfluous default value assigned\n", name);
           isError = true;
         }
         switch (SO_VARIABLE_TYPE(item)) {
-          case SO_VAL_NULL:  // merge
-          case SO_VAL_SET:   // merge
-          case SO_VAL_UNSET: break;
+          case SO_VAL_NULL:   // merge;
+          case SO_VAL_COUNT:  // merge;
+          case SO_VAL_SET:    // merge;
+          case SO_VAL_UNSET:  break;
           default:
-            fprintf(stderr, "Illegal value type assigned to an option with no arguments: %s\n", SO_OPTION_NAME(item));
+            fprintf(stderr, "%s: Illegal value type to an option with no arguments\n", name);
             isError = true;
         }
+        break;
+      default:
         break;
     }
     // END OF ARG_TYPE CONSTAINTS
   }
-  if (isError == true ) {
+  if (isError == true) {
     exit(1);
   }
   return;
@@ -814,14 +938,12 @@ extern void scanopt_apply_environment(scanopt_t instance) {
   option_t *options = instance->options;
   option_t *item;
 
-   // scanopt_apply_env has to be modified to
-    // apply the env of leaf options (i.e., no root)
-
-
   for (int i = 0; options[i].id != 0; i++) {
     item = options+i;
 
-    if (item->count == 0) apply_env(item);
+    if (! SO_IS_OPTION_ROOT(item)) continue;
+    if (item->optcount == 0 && item->optenv != NULL)
+      apply_env(item);
   }
 }
 
@@ -830,20 +952,22 @@ extern void scanopt_apply_environment(scanopt_t instance) {
 // Access functions
 
 static scanopt_usage_t *search_usage(int id, scanopt_usage_t usage[]) {
+  int i;
 
-  for (int i = 0; usage[i].id != 0; i++) {
-    if (usage[i].id == id) return &(usage[i]);
+  for (i = 0; usage[i].id != 0; i++) {
+    if (usage[i].id == id) break;
   }
-  return NULL;
+  return usage+i;
 }
 
 
 static scanopt_variable_t *search_variable(int id, scanopt_variable_t variable[]) {
+  int i;
 
-  for (int i = 0; variable[i].id != 0; i++) {
-    if (variable[i].id == id) return &(variable[i]);
+  for (i = 0; variable[i].id != 0; i++) {
+    if (variable[i].id == id) break;
   }
-  return NULL;
+  return variable+i;
 }
 
 
@@ -867,7 +991,7 @@ static option_t *find_shortName(int ch, option_t options[]) {
     if (names->shortName == NULL)  continue;
     if (names->shortName[0] == ch) {
       item  = options+i;
-      if (SO_IS_OPTION_SYN(item)) {
+      if (SO_IS_OPTION_SYNONYM(item)) {
         item = find_id(SO_OPTION_ROOT(item), options);
       }
       return item;
@@ -913,7 +1037,7 @@ static void define_option(option_t *item, int complement, char *value) {
 
     case SO_ARG_OPTIONAL:
       if (value == NULL) {
-        value = SO_DEFAULT_VAL(item);
+        value = SO_VARIABLE_DEFAULT(item);
       }
       // merge;
 
@@ -934,8 +1058,8 @@ static void define_option(option_t *item, int complement, char *value) {
 
   if ((SO_VARIABLE_TYPE(item) == SO_VAL_ARRAY)   ||
       (SO_VARIABLE_DUP(item)  == SO_DUP_APPEND)) {
-    item->argArray[item->count-1] = value;
-    assert(item->count < SO_DUP_MAX);
+    item->argArray[item->optcount-1] = value;
+    assert(item->optcount < SO_DUP_MAX);
   }
 
   return;
@@ -948,7 +1072,7 @@ static int define_env(option_t *item, option_t options[]) {
   int      complement;
   int      leaf_type;
 
-  assert(item->count == 0);
+  assert(item->optcount == 0 && item->optenv == NULL);
 
   if (apply_env(item)) return true;
  
@@ -964,43 +1088,90 @@ static int define_env(option_t *item, option_t options[]) {
     leaf->names->type = item->names->type;
     if (apply_env(leaf)) {
       leaf->names->type = leaf_type;
-      //leaf->count = 1;  
+      //leaf->optcount = 1;  
       // we want to keep track that it was applied
 
-      complement = SO_IS_OPTION_COMP(leaf);
+      complement = SO_IS_OPTION_COMPLEMENT(leaf);
 
-      item->count++;
+      item->optcount++;
+      item->optenv = SO_NAME(leaf, envName);
       define_option(item, complement, leaf->optarg);
 
       return true;
     }
     // Reset the SO_COMPLEMENT or SO_SYNONYM Environment Variable
     leaf->names->type = leaf_type;
-    leaf->count = 0;
+    leaf->optcount = 0;
     ////
 
   }
+  item->optenv = "";
   return false;
 }
 
 static int apply_env(option_t *item) {
-
   char * envName;
-  int complement = false;
 
-  assert(item->count == 0);
+  assert(item->optcount == 0);
+  assert(SO_IS_OPTION_ROOT(item));
+    // If it was a nonroot from an define_env
+    // It should have been temporaly updated before the call.
+
+  item->optenv = "";
 
   envName = SO_NAME(item, envName);
+  if (envName == NULL) {
+    return false;
+  }
 
-  if (envName != NULL) {
-    char *value = getenv(envName);
-    if (value != NULL) {
-      item->count++;
-      define_option(item, complement, value);
-      return true;
+  char *value = getenv(envName);
+  if (value == NULL) return false;
+
+
+  // policy:
+  //   empty string is high priority over NULL value
+  //   except if we expect a NULL value...
+  //   i.e., the SO_ARG_NONE should rest "" to NULL
+  //   otherwise allow the type conversion at the end
+  //   be used to detect what to do.
+  // 
+  //   we could "improve" conversion to say what to do
+  //   if we have a empty string
+  //     e.g., optional with a defualt value -- use the value
+
+  if (isEmptyString(value)) {
+    switch (SO_OPTION_ARG(item)) {
+      case SO_ARG_NONE:
+        value = NULL;
+        break;
+
+      case SO_ARG_OPTIONAL:
+        // if we expect a text string, leave it along
+        // otherwise, interpret the empty string as NULL
+        if (SO_VARIABLE_TYPE(item) != SO_VAL_TEXT)
+          value = NULL;
+        break;
+
+      case SO_ARG_REQUIRED:
+        // if we expect a text string, leave it along
+        // otherwise, we have an error
+        if (SO_VARIABLE_TYPE(item) != SO_VAL_TEXT) {
+          fprintf(stderr, "Required value from option %s is missing\n", SO_OPTION_NAME(item));
+        }
+        break;
+
+      default:
+        assert(false);
     }
   }
-  return false;
+
+  item->optcount++;
+  item->optenv = envName;
+
+  // if envName is associated with a non root, then
+  // its name->type was appropriately updated
+  define_option(item, /*complement*/ false, value);
+  return true;
 }
 
 
@@ -1088,7 +1259,7 @@ static void create_longopt_struct(struct option *long_opt, int length, option_t 
     id   = names->id;
     type = names->type;
 
-    if (SO_IS_OPTION_SYN(item)) {    
+    if (SO_IS_OPTION_SYNONYM(item)) {    
       id = SO_OPTION_ROOT(item);
       item = find_id(id, options);
       type = SO_OPTION_ARG(item);

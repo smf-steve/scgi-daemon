@@ -95,6 +95,7 @@ typedef struct {
 #define SO_VAL_SET         (0x0010)  // Sets the value (to 1)
 #define SO_VAL_UNSET       (0x0020)  // Clears the value (to 0)
 #define SO_VAL_COUNT       (0x0030)  // Holds a count value
+   // COUNT can be ARG_NONE, OPTIONIAL, or REQUIRED
 ////  Associated with required and optional ARGS
 #define SO_VAL_INT         (0x0040)
 #define SO_VAL_LONG        (0x0050)
@@ -152,6 +153,7 @@ typedef struct {
   char            *optname;   // the name of the option
   char            *optarg;    // the text of the option's argument
   scanopt_value_t optval;     // the converted value of 
+  char            *optenv;    // the env used to define the option
 } scanopt_result_t;
 
 
