@@ -95,7 +95,7 @@ typedef struct {
 #define SO_VAL_SET         (0x0010)  // Sets the value (to 1)
 #define SO_VAL_UNSET       (0x0020)  // Clears the value (to 0)
 #define SO_VAL_COUNT       (0x0030)  // Holds a count value
-   // COUNT can be ARG_NONE, OPTIONIAL, or REQUIRED
+   // COUNT can be ARG_NONE, OPTIONAL, or REQUIRED
 ////  Associated with required and optional ARGS
 #define SO_VAL_INT         (0x0040)
 #define SO_VAL_LONG        (0x0050)
@@ -134,13 +134,13 @@ typedef union  {
 
 
 // External Global Variables: these are
-//   - a reassertion of such variables
+//   - a re-assertion of such variables
 //   - an extension of such variables
 // from getopt_long
 //
 // Each defined after each call to scanopt_next
 
-// Reassertion:
+// Re-assertion:
 extern char            *optarg;
 extern int             optind;     // ineffective
 extern int             optopt;     // ineffective
