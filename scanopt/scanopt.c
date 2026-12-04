@@ -207,12 +207,22 @@ extern void scanopt_destroy(scanopt_t instance) {
    free(instance);
 }
 
+
+static scanopt_usage_t usage_NULL[] = {{ 0 }};
+static scanopt_variable_t variable_NULL[] = {{ 0 }};
 extern scanopt_t scanopt_new(scanopt_names_t names[], scanopt_usage_t usage[], scanopt_variable_t variable[]) {
   scanopt_t instance;
   option_t *options;
   option_t *item;
 
   int i;
+
+  if (usage == NULL) {
+    usage = usage_NULL;
+  }
+  if (variable == NULL) {
+    variable = variable_NULL;
+  }
 
   for (i = 0; names[i].id > 0; i++);
   instance = scanopt_create(i);
@@ -967,24 +977,22 @@ extern void scanopt_apply_environment(scanopt_t instance) {
 
 
 // Access functions
-
 static scanopt_usage_t *search_usage(int id, scanopt_usage_t usage[]) {
-  int i;
+  scanopt_usage_t *usage_p;
 
-  for (i = 0; usage[i].id != 0; i++) {
-    if (usage[i].id == id) break;
+  for (usage_p = usage; usage_p->id != 0; usage_p++) {
+    if (usage_p->id == id) break;
   }
-  return usage+i;
+  return usage_p;
 }
 
-
 static scanopt_variable_t *search_variable(int id, scanopt_variable_t variable[]) {
-  int i;
+  scanopt_variable_t *var_p;
 
-  for (i = 0; variable[i].id != 0; i++) {
-    if (variable[i].id == id) break;
+  for (var_p = variable; var_p->id != 0; var_p++) {
+    if (var_p->id == id) break;
   }
-  return variable+i;
+  return var_p;
 }
 
 
@@ -1173,7 +1181,7 @@ static int apply_env(option_t *item) {
         // if we expect a text string, leave it along
         // otherwise, we have an error
         if (SO_VARIABLE_TYPE(item) != SO_VAL_TEXT) {
-          fprintf(stderr, "%s: required value is missing\n", SO_OPTION_NAME(item));
+          fprintf(stderr, "%s: required value is missing\n", envName);
         }
         break;
 
@@ -1246,8 +1254,11 @@ static void create_optstring(char *opt_string, int length, option_t options[]) {
           // merge;
         case SO_ARG_REQUIRED:
           opt_string[x] = ':'; x++;
+          break;
+
         default:
-          assert(false);
+          // The item is non-root item.  So skip it.
+          break;
       }
     }
   }
@@ -1287,7 +1298,7 @@ static void create_longopt_struct(struct option *long_opt, int length, option_t 
     long_opt[x].val     = id << 8;
     x++;
   }
-  memset( (void *) (long_opt+x), 1, sizeof(struct option));
+  memset( (void *) (long_opt+x), 0, sizeof(struct option));
 
   assert(x < length);
   return;
