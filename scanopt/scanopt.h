@@ -142,12 +142,12 @@ typedef union  {
 
 // Re-assertion:
 extern char            *optarg;
+extern int             optcount;   // Added
 extern int             optind;     // ineffective
 extern int             optopt;     // ineffective
 extern int             optreset;  
 
 typedef struct {
-  // Extension:
   int             id;
   int             optcount;   // the number of times the option was used
   char            *optname;   // the name of the option
@@ -170,7 +170,10 @@ extern void scanopt_destroy(scanopt_t instance);
 extern int  scanopt_scan(scanopt_t instance, int argc, char *argv[]);
 extern void scanopt_apply_environment(scanopt_t instance);
 
-extern int  scanopt_next(scanopt_t instance, int mode, scanopt_result_t *result);
+extern int scanopt_next(scanopt_t instance, int mode, scanopt_result_t *result);
+extern int scanopt_get(scanopt_t instance, int id, scanopt_result_t *results);
+
+
 #define SO_ID_ERROR     (0xffff)
 
 //extern int  scanopt_next(scanopt_t instance, int mode);
@@ -183,6 +186,11 @@ extern int  scanopt_next(scanopt_t instance, int mode, scanopt_result_t *result)
   // excludes those options that have a variable 
 
 #define SO_NEXT_RETURN_NONE   (2)  // 
+#define SO_NEXT_RETURN_ALL    (4)
+  // if optcount == 0, then the item was not defined
+  // its a way in which the programmer can say.
+  // will if it was not on the command line then NOW do this..
+
 
 
 // Usage related Functions
