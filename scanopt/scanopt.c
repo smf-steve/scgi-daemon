@@ -100,11 +100,12 @@ typedef struct {
   scanopt_variable_t *variable;
 
   // Working data:
-  scanopt_value_t optval;                 // The optarg converted to the appropriate type
-  char           *optarg;                 // The actual text string provided on the command line, subject to overwriting
-  char           *argArray[SO_DUP_MAX];   // argv-style array of values
-  int            optcount;                // command-line reference count
   char           *optenv;                 // the env used to define the option
+  int            optcount;                // command-line reference count
+  char           *optarg;                 // The actual text string provided on the command line, subject to overwriting
+  scanopt_value_t optval;                 // The optarg converted to the appropriate type
+  char           *argArray[SO_DUP_MAX];   // argv-style array of values
+
 } option_t;
 
 /*
@@ -242,14 +243,28 @@ extern scanopt_t scanopt_new(scanopt_names_t names[], scanopt_usage_t usage[], s
     item->usage    = search_usage(item->id, usage);
     item->variable = search_variable(item->id, variable);
 
-    // All is set to zero, so the following is not needed.
-    item->optarg = NULL;
-    for (int i = 0; i <= SO_DUP_MAX; i++) {
-      if (item->argArray[i] == NULL)  break;
-      item->argArray[i] = NULL;
+    // Working data has been set to zero (0) via mem allocation
+
+    // item->optenv = NULL;
+    // item->optcount = 0;
+    // item->optarg = NULL
+    // item->optval.iVal = 0;
+
+    // if (int i = 0; i <= SO_DUP_MAX; i++) {
+    //  item->argArray[i] = NULL;
+    //  }
+
+    // consider performing validate here
+    // so that init of item->optarg can be here
+    // The following is mute for options in which 
+    // the initialValue is implicitly defined
+
+
+
+    if (SO_VARIABLE_INIT(item) != NULL) {
+      define_option(item, false, SO_VARIABLE_INIT(item));
     }
-    item->optcount = 0;
-    item->optarg = SO_VARIABLE_INIT(item);
+
   }
   return instance;
 }
@@ -344,7 +359,7 @@ extern int scanopt_scan(scanopt_t instance, int argc, char *argv[]) {
     if (onDup == SO_DUP_DEFAULT) onDup = instance->onDup;
     switch (onDup) {
       case SO_DUP_ERROR:
-        fprintf(stderr, "%s: invalid duplicate use\n", SO_OPTION_NAME(item));
+        fprintf(stderr, "%s: invalid duplicate use\n", item->name);
         isError = true;
         break;
 
@@ -355,7 +370,7 @@ extern int scanopt_scan(scanopt_t instance, int argc, char *argv[]) {
 
       case SO_DUP_IGNORE:
         // skipping/ignoring the duplicate
-        fprintf(stderr, "%s: ignoring duplicate use\n", SO_OPTION_NAME(item));
+        fprintf(stderr, "%s: ignoring duplicate use\n", item->name);
         break;
   
       default:
@@ -365,6 +380,9 @@ extern int scanopt_scan(scanopt_t instance, int argc, char *argv[]) {
 
   return optind;
 }
+
+// FOLLOW UP..  when error above...
+
 
 
 extern int scanopt_get(scanopt_t instance, int id, scanopt_result_t *results) {
@@ -411,10 +429,11 @@ static void finalize_option(option_t *item, scanopt_result_t *result) {
   }
 
   if (result != NULL) {
-    result->id       = item->id;
-    result->optname  = SO_OPTION_NAME(item);
-    result->optarg   = item->optarg;
-    result->optval   = item->optval;
+    result->id       = item->id;      // this is the return value
+    result->opttype  = SO_VAL_TYPE(item->variable->type);
+    result->optname  = SO_OPTION_NAME(item);  // well okay
+    result->optarg   = item->optarg;  // last seen
+    result->optval   = item->optval;  // what has been converted
     result->optcount = item->optcount;
     result->optenv   = item->optenv;
    
@@ -526,11 +545,20 @@ extern int scanopt_next(scanopt_t instance, int mode, scanopt_result_t *results)
         /* merge; */
 
       case SO_NEXT_RETURN_DEFINED: 
-        if (item->optcount == 0) continue;
+        if ((item->optcount == 0) && (SO_VARIABLE_INIT(item) == NULL)) continue;
         /* merge; */
 
       case SO_NEXT_RETURN_ALL:
-        // Note the result "should" not be NULL
+        // Note if the results is NULL, then 
+        // optarg is either the last valid value
+        //     or is the default value;
+        {
+          static int here = false;
+          if ((results == NULL) && (here == false)) {
+            here = true;
+            fprintf(stderr, "Warning: scanopt_next: return all with NULL result\n");
+          }
+        }
         optcount = item->optcount;
         optarg = item->optarg;   // to be compatible with getopt_long
         return item->id;
@@ -824,6 +852,11 @@ extern void scanopt_validate(scanopt_t instance) {
     }
 
     /////////////////////
+    // SYNONONM & COMPLEMENT CONSTRAINTS:
+    // must not have a variable field.. use the roots
+    // -- not checked because its benign
+
+    /////////////////////
     // COMPLEMENT CONSTRAINTS:
     //   arg type for both item and root must be SO_ARG_NONE
     //   the root item variable type must be SO_FLAG or SO_NFLAG
@@ -962,7 +995,13 @@ extern void scanopt_validate(scanopt_t instance) {
       fprintf(stderr, "%s: corresponding variable must have an initial value\n", name);
       isError = true;
     }
+
+    //  needs to be done after validate
+    if (SO_VARIABLE_INIT(item) != NULL) {
+      define_option(item, false, SO_VARIABLE_INIT(item));
+    }
   }
+
   if (isError == true) {
     exit(1);
   }
@@ -1048,22 +1087,26 @@ static void define_option(option_t *item, int complement, char *value) {
     case SO_ARG_NONE:
       switch (SO_VARIABLE_TYPE(item)) { 
         case SO_VAL_SET:
-          item->optarg      = (complement == false) ? "1" : "0";
+          // item->optarg      = (complement == false) ? "1" : "0";
           item->optval.iVal = (complement == false) ?  1  :  0 ;
           break;
 
         case SO_VAL_UNSET:
-          item->optarg      = (complement == false) ? "0" : "1";
+          // item->optarg      = (complement == false) ? "0" : "1";
           item->optval.iVal = (complement == false) ?  0  :  1 ;
           break;
 
         case SO_VAL_COUNT:
-          item->optval.iVal = atoi(item->optarg) + 1;
+          // If this is the first time, initialize iVal
+          // if (item->optcount == 1) 
+          //  item->optval.iVal = atoi(SO_VARIABLE_INIT(item));
+          item->optval.iVal ++;
           break;
 
         default: 
           break;
       }
+      item->optarg = NULL;
       break;
 
     case SO_ARG_OPTIONAL:
@@ -1077,7 +1120,14 @@ static void define_option(option_t *item, int complement, char *value) {
       // when we have either SO_VAL_COUNT or SO_VAL_ARRAY
       // which is validated within scanopt_validate.
       if (SO_VARIABLE_TYPE(item) == SO_VAL_COUNT) {
-        item->optval.iVal = item->optval.iVal + atoi(value);
+        int v;
+        if (! isInteger(value, &v)) {
+          fprintf(stderr, "%s: argument must be an integer\n", item->name);
+          exit(1);
+        }
+        if (item->optcount == 1) 
+          item->optval.iVal = atoi(SO_VARIABLE_INIT(item));
+        item->optval.iVal += v;
       }
       item->optarg = value;
       break;
@@ -1119,8 +1169,6 @@ static int define_env(option_t *item, option_t options[]) {
     leaf->names->type = item->names->type;
     if (apply_env(leaf)) {
       leaf->names->type = leaf_type;
-      //leaf->optcount = 1;  
-      // we want to keep track that it was applied
 
       complement = SO_IS_OPTION_COMPLEMENT(leaf);
 

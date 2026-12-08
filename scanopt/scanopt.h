@@ -149,6 +149,9 @@ extern int             optreset;
 
 typedef struct {
   int             id;
+  int             opttype;    // this is the variable type.
+                  
+
   int             optcount;   // the number of times the option was used
   char            *optname;   // the name of the option
   char            *optarg;    // the text of the option's argument
