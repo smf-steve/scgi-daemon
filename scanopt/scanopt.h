@@ -165,7 +165,6 @@ typedef struct scanopt_instance_t *  scanopt_t;
 
 // Scanopt Object creation/destruction
 extern scanopt_t scanopt_new(scanopt_names_t names[], scanopt_usage_t usages[], scanopt_variable_t variables[]);
-extern void scanopt_validate(scanopt_t instance);
 extern void scanopt_destroy(scanopt_t instance);
 
 
