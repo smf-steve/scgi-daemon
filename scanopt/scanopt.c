@@ -1,5 +1,5 @@
 // Name: scanopt.c
-// Synopsis: A library for 'scan'ning command-line 'opt'ion
+// Synopsis: A library for 'scan'ning command-line 'opt'ions
 //
 // Brief Description:
 //   - an object based implementation to provide similar 
@@ -19,31 +19,87 @@
 
 #include <getopt.h>
 #include "scanopt.h"
+//#include "scanopt_i.h"
 
-// External Global Variables: these are
-//   - a re-assertion of such variables
-//   - an extension of such variables
-// from getopt_long
+// External Global Variables:
+//   defined to be in concert with getopt_long
+//   these, however, need not be used.
+extern char            *optarg;   // the argument of the option
+extern char            *optname;  // the name of the option
+extern int             optcount;  // number of times option used
 
 extern char            *optarg;
-extern int             optind;     // ineffective
-extern int             optopt;     // ineffective
-extern int             optreset;  
-
-extern char            *optname;
-extern int             optmax;
-extern scanopt_value_t optval;
-
 char                   *optname;
-extern char            *optarg;
 int                    optcount = 0;
-scanopt_value_t        optval;
+
+// In lie of these variables the user should retreive thes values
+//   from:  scanopt_result_t;
+// This data structure provides additional information related to
+// an option's usage.
 
 
-#define isEmptyString(s)  (s[0] == '\0')
+// User provides three tables: names, usage, and variables
+//
+//  scanopt_names_t *names;        // Names associated with the option
+//  scanopt_usage_t *usage;        // Usage (--help) Information
+//  scanopt_variable_t *variable;  // Variable definition 
+//
+// These are wrapped upto a single table:
+// option_t options;
+//
+// Which inturn is wrapped into an object-based object
+// 
+// scanopt_instance_t
+//
 
-#define SO_DEFINE_NAME(names) ((names->longName != NULL)? names->longName : \
-                              ((names->envName  != NULL)? names->envName : names->shortName))
+typedef struct {
+  int      id;                   // Unique identifier for the option
+  char     name[20];             // Canonical name of option
+
+  scanopt_names_t *names;        // Names associated with the option
+  scanopt_usage_t *usage;        // Usage (--help) Information
+  scanopt_variable_t *variable;  // Variable definition 
+
+  // Working data:
+  char           *optenv;                 // the env used to define the option
+  int            optcount;                // command-line reference count
+  char           *optarg;                 // The actual text string provided on the command line, subject to overwriting
+  scanopt_value_t optval;                 // The optarg converted to the appropriate type
+  char           **argArray;              // argv-style array of values
+} option_t;
+
+
+struct scanopt_instance_t {
+  scanopt_value_t   value;       // currently not used
+  int           count;
+  int           onDup;
+  int           maxDup;
+  int           size;
+  option_t      options[];
+};
+
+// rework to have maxDup be set after creation
+// recreate
+
+extern void scanopt_set_maxdup(scanopt_t instance, int value);
+
+// this should update any option with an arraytype to have
+// it's structure build..
+// otherwise the structure is NULL
+
+//if onDup has a value of Array, then
+//   we need to build array for all items that are default
+
+
+#define isEmptyString(s)  ((s != NULL) && (s[0] == '\0'))
+
+#define ENV_MARKED_APPLIED  "";
+#define isENV_MARKED(t)  isEmptyString(t)
+  // An ENV has not been applied when optenv is NULL
+  // If we have applied it, and it does not exist, 
+  // we mark it as the empty string.
+  // We attempt to apply the env:  _get, _next, _apply_env
+
 
 // scanopt_names_t *names;
 //
@@ -87,83 +143,26 @@ scanopt_value_t        optval;
 
 #define SO_IS_DUP_APPEND(item) (SO_VARIABLE_DUP(item) == SO_DUP_APPEND)
 
-
-typedef struct {
-  int      id;              // return value from scanopt_next
-  char     name[20];        // canonical name
-  scanopt_names_t *names;
-
-  // Usage (--help) Information
-  scanopt_usage_t *usage;
-
-  // Variable Definition 
-  scanopt_variable_t *variable;
-
-  // Working data:
-  char           *optenv;                 // the env used to define the option
-  int            optcount;                // command-line reference count
-  char           *optarg;                 // The actual text string provided on the command line, subject to overwriting
-  scanopt_value_t optval;                 // The optarg converted to the appropriate type
-  char           *argArray[SO_DUP_MAX];   // argv-style array of values
-
-} option_t;
-
-/*
-
-finalize is only called via
-   _get
-   _next
-
-if env has not been consulted:  optenv=NULL
-if env has been consulted: either
-  optenv = ""
-  optenv = "{}"
-  
-if the option is defined
-   if defined by an env
-   then optcount == 1 and optenv = "{env}"
-
-if the option is defined
-   if NOT defined by an env
-   then optcount !=0 and optenv == "";
-
-if the option is NOT defined
-  then optcount == 0 and optenv == "";
-
-
-
-
-scanopt_result_t.optenv is
-   NULL if NO env was used
-   {env} if it was used  (btw optcount will be 1)
-
-*/
-
-
-struct scanopt_instance_t {
-  scanopt_value_t   value;       // currently not used
-  int           max;
-  int           count;
-  int           onDup;
-  option_t      options[];
-};
-
+#define SO_RESET_VARIABLE_TYPE(item, dup) \
+  item->variable->type = (SO_VARIABLE_DUP(item) & SO_DUP_MASK )| dup
 
 // Support Functions
 // Find and search functions
 static option_t *find_id(int id, option_t options[]);
-static scanopt_names_t *find_id_names(int id, scanopt_names_t names[]);
-
-
 static option_t *find_shortName(int ch, option_t options[]);
-static scanopt_usage_t    *find_usage(int id, scanopt_usage_t usage[]);
-static scanopt_variable_t *find_variable(int id, scanopt_variable_t variable[]);
+
+static scanopt_names_t    *find_id_names(int id, scanopt_names_t names[]);
+static scanopt_usage_t    *find_id_usage(int id, scanopt_usage_t usage[]);
+static scanopt_variable_t *find_id_variable(int id, scanopt_variable_t variable[]);
+
+
 
 static int isInteger(char * str, int * value);
 
+
 static int create_canonical_name(char *name, int id, scanopt_names_t *item);
 
-// perhaps these two should have different names
+// Subroutines to validate user tables
 static int validate_id(char *name, scanopt_names_t names[]);
 
 static int validate_names(char *name, option_t *item);
@@ -171,6 +170,8 @@ static int validate_variable(char *name, option_t *item);
 static int validate_argument(char *name, option_t *item);
 
 static int validate_complements(option_t options[]);
+
+
 
 static void assign_variable(option_t *item, void *address);
 
@@ -192,6 +193,8 @@ static int apply_env(option_t *item);
 static int define_env(option_t *item, option_t options[]);
 static void finalize_option(option_t *item, scanopt_result_t *result);
 
+
+
 ///////////////////////////////////////////////
 
 extern scanopt_t scanopt_create(int size) {
@@ -205,9 +208,10 @@ extern scanopt_t scanopt_create(int size) {
   // formally global variables associated with getopt_long
   //  if so then within main.c:   options.optarg, options. optval, etc. are defined
 
-  instance->max  = size;
-  instance->count = 0;
-  instance->onDup = SO_DUP_OVERWRITE;
+  instance->size   = size;
+  instance->count  = 0;
+  instance->onDup  = SO_DUP_OVERWRITE;
+  instance->maxDup = SO_DUP_MAX;
 
   // The rest do not need to be initialized, since `calloc`
   // was used to allocate the spaces--all are zeros
@@ -259,10 +263,10 @@ extern scanopt_t scanopt_new(scanopt_names_t names[], scanopt_usage_t usage[], s
     item->names = names+i;
     isError = validate_names(item->name, item);
 
-    item->usage    = find_usage(item->id, usage);
+    item->usage    = find_id_usage(item->id, usage);
 
     /////  Variable:  creation and checking
-    item->variable = find_variable(item->id, variable);
+    item->variable = find_id_variable(item->id, variable);
     if (item->variable != NULL) {
       isError = validate_variable(item->name, item);
       // Validate the item->names with item->variable
@@ -307,6 +311,18 @@ extern scanopt_t scanopt_new(scanopt_names_t names[], scanopt_usage_t usage[], s
 }
 
 
+char ** argArray_malloc(option_t *item, int size) {
+  char ** block = NULL;
+
+  if ((SO_VARIABLE_TYPE(item) == SO_VAL_ARRAY)   ||
+    (SO_VARIABLE_DUP(item)  == SO_DUP_APPEND)) {
+    block = malloc(sizeof(char *) * (size+1));
+    for (int i = 0; i <= size; i++) {
+      block[i] = NULL;
+    }
+  }
+  return NULL;
+}
 
 // Operational Functions
 extern int scanopt_scan(scanopt_t instance, int argc, char *argv[]) {
@@ -316,7 +332,7 @@ extern int scanopt_scan(scanopt_t instance, int argc, char *argv[]) {
   // does optmax need to be moved to an extern to 
   // marry up with getopt_long?
 
-  int           optmax = instance->max;
+  int           optmax = instance->size;
 
   int           isError = false;
 
@@ -385,6 +401,11 @@ extern int scanopt_scan(scanopt_t instance, int argc, char *argv[]) {
     // First use of the option
     if (item->optcount == 1) {
       instance->count++;
+      if (SO_VARIABLE_DUP(item) == SO_DUP_DEFAULT) {
+        SO_RESET_VARIABLE_TYPE(item, instance->onDup);
+      }
+      item->argArray = argArray_malloc(item, instance->maxDup);
+
       define_option(item, complement, optarg);
       continue;
     }
@@ -392,9 +413,7 @@ extern int scanopt_scan(scanopt_t instance, int argc, char *argv[]) {
     ///////////////////////////////////////////////
     // Subsequent use of the option
 
-    onDup = SO_VARIABLE_DUP(item);
-    if (onDup == SO_DUP_DEFAULT) onDup = instance->onDup;
-    switch (onDup) {
+    switch (SO_VARIABLE_DUP(item)) {
       case SO_DUP_ERROR:
         fprintf(stderr, "%s: invalid duplicate use\n", item->name);
         isError = true;
@@ -424,7 +443,7 @@ extern int scanopt_scan(scanopt_t instance, int argc, char *argv[]) {
 
 extern int scanopt_get(scanopt_t instance, int id, scanopt_result_t *results) {
   option_t *options = instance->options;
-  int      optmax = instance->max;  // ???
+  int      optmax = instance->size;  // ???
 
   option_t *item;
   int      complement;
@@ -474,7 +493,7 @@ static void finalize_option(option_t *item, scanopt_result_t *result) {
     result->optcount = item->optcount;
     result->optenv   = item->optenv;
    
-    if ((result->optenv != NULL) && (result->optenv[0] == '\0')) {
+    if (isENV_MARKED(result->optenv)) {
       result->optenv = NULL;
     }
   }
@@ -507,7 +526,7 @@ static void finalize_option(option_t *item, scanopt_result_t *result) {
 
 extern int scanopt_next(scanopt_t instance, int mode, scanopt_result_t *results) {
   option_t *options = instance->options;
-  int      optmax = instance->max;
+  int      optmax = instance->size;
 
   option_t *item;
   int      complement;
@@ -618,7 +637,7 @@ extern int scanopt_next(scanopt_t instance, int mode, scanopt_result_t *results)
   
 extern void scanopt_usage_options(scanopt_t instance, char *indent) {
   option_t *options = instance->options;
-  int      optmax   = instance->max;
+  int      optmax   = instance->size;
   option_t *item;
   char     *format;
 
@@ -700,7 +719,7 @@ extern void scanopt_usage_options(scanopt_t instance, char *indent) {
 
 extern void scanopt_usage_envs(scanopt_t instance, char *indent) {
   option_t *options = instance->options;
-  int      optmax   = instance->max;
+  int      optmax   = instance->size;
   option_t *item;
 
   scanopt_names_t *names;
@@ -765,7 +784,6 @@ extern void scanopt_usage_envs(scanopt_t instance, char *indent) {
 // set the global default for action to take on duplicate
 extern void scanopt_set_ondup(scanopt_t instance, int value) {
 
-
   switch (value) {
     case SO_DUP_OVERWRITE:
     case SO_DUP_IGNORE:
@@ -780,12 +798,15 @@ extern void scanopt_set_ondup(scanopt_t instance, int value) {
   }
 }
 
+extern void scanopt_set_maxdup(scanopt_t instance, int value) {
 
-#define CheckEmptyString(name, variable, value) \
-  if ((value != NULL) && (isEmptyString(value))) { \
-    fprintf(stderr, "%s: %s name can't be the empty string\n", name, variable);\
-    isError = true; \
+  if (value > 0) instance->maxDup = value;
+  else {
+    fprintf(stderr, "Invalid value for maxDup options.\n");
+    exit(1);
   }
+  return;
+}
 
 
 extern void scanopt_apply_environment(scanopt_t instance) {
@@ -798,10 +819,10 @@ extern void scanopt_apply_environment(scanopt_t instance) {
   }
 }
 
+///  STATIC FUNCTIONS 
 
-
-// Access functions
-static scanopt_usage_t *find_usage(int id, scanopt_usage_t usage[]) {
+// Search functions
+static scanopt_usage_t *find_id_usage(int id, scanopt_usage_t usage[]) {
   scanopt_usage_t *usage_p;
 
   for (usage_p = usage; usage_p->id != 0; usage_p++) {
@@ -810,7 +831,7 @@ static scanopt_usage_t *find_usage(int id, scanopt_usage_t usage[]) {
   return NULL;
 }
 
-static scanopt_variable_t *find_variable(int id, scanopt_variable_t variable[]) {
+static scanopt_variable_t *find_id_variable(int id, scanopt_variable_t variable[]) {
   scanopt_variable_t *var_p;
 
   for (var_p = variable; var_p->id != 0; var_p++) {
@@ -928,14 +949,11 @@ static void define_option(option_t *item, int complement, char *value) {
   if ((SO_VARIABLE_TYPE(item) == SO_VAL_ARRAY)   ||
       (SO_VARIABLE_DUP(item)  == SO_DUP_APPEND)) {
     item->argArray[item->optcount-1] = value;
-    assert(item->optcount < SO_DUP_MAX);
   }
-
   return;
 }
 
 // Defines item->optarg = ENV, 
-
 static int define_env(option_t *item, option_t options[]) {
   option_t *leaf;
   int      complement;
@@ -969,31 +987,28 @@ static int define_env(option_t *item, option_t options[]) {
     // Reset the SO_COMPLEMENT or SO_SYNONYM Environment Variable
     leaf->names->type = leaf_type;
     leaf->optcount = 0;
-    ////
-
   }
-  item->optenv = "";
+  item->optenv = ENV_MARKED_APPLIED;
   return false;
 }
 
+
 static int apply_env(option_t *item) {
-  char * envName;
+  char *envName;
+  char *envValue;
 
   assert(item->optcount == 0);
   assert(SO_IS_OPTION_ROOT(item));
     // If it was a non-root from an define_env
     // It should have been temporally updated before the call.
 
-  item->optenv = "";
+  item->optenv = ENV_MARKED_APPLIED;
 
   envName = SO_NAME(item, envName);
-  if (envName == NULL) {
-    return false;
-  }
+  if (envName == NULL) return false;
 
-  char *value = getenv(envName);
-  if (value == NULL) return false;
-
+  envValue = getenv(envName);
+  if (envValue == NULL) return false;
 
   // policy:
   //   empty string is higher priority over NULL value
@@ -1006,22 +1021,22 @@ static int apply_env(option_t *item) {
   //   if we have a empty string
   //     e.g., optional with a default value -- use the value
 
-  if (isEmptyString(value)) {
+  if (isEmptyString(envValue)) {
     switch (SO_OPTION_ARG(item)) {
       case SO_ARG_NONE:
-        value = NULL;
+        envValue = NULL;
         break;
 
       case SO_ARG_OPTIONAL:
         // if we expect a text string, leave it along
         // otherwise, interpret the empty string as NULL
         if (SO_VARIABLE_TYPE(item) != SO_VAL_TEXT)
-          value = NULL;
+          envValue = NULL;
         break;
 
       case SO_ARG_REQUIRED:
-        // if we expect a text string, leave it along
-        // otherwise, we have an error
+        // if we expect a text string, an empty string is okay
+        // if we expect a non-text string, then we need a non-empty string to convert
         if (SO_VARIABLE_TYPE(item) != SO_VAL_TEXT) {
           fprintf(stderr, "%s: required value is missing\n", envName);
         }
@@ -1031,13 +1046,9 @@ static int apply_env(option_t *item) {
         assert(false);
     }
   }
-
   item->optcount++;
   item->optenv = envName;
-
-  // if envName is associated with a non root, then
-  // its name->type was appropriately updated
-  define_option(item, /*complement*/ false, value);
+  define_option(item, /*complement*/ false, envValue);
   return true;
 }
 
@@ -1108,6 +1119,7 @@ static void create_optstring(char *opt_string, int length, option_t options[]) {
   return;
 }
 
+
 static void create_longopt_struct(struct option *long_opt, int length, option_t options[]) {
   scanopt_names_t *names;
   option_t        *item;
@@ -1147,8 +1159,7 @@ static void create_longopt_struct(struct option *long_opt, int length, option_t 
 }
 
 
-
-int isInteger(char * str, int * value_p) {
+static int isInteger(char * str, int * value_p) {
   char *endptr;
   int  value;
 
@@ -1161,12 +1172,20 @@ int isInteger(char * str, int * value_p) {
   return true;
 }
 
-////  Validation Checks
+
+//////////////////////////////////////
+//  Validation Checks
+
+#define SO_DEFINE_NAME(names) ((names->longName != NULL)? names->longName : \
+                              ((names->envName  != NULL)? names->envName : names->shortName))
 
 static int create_canonical_name(char *name, int id, scanopt_names_t *names) {
   int isError = false;
   char *ptr_name;
 
+  // Canonical Name of an item is one of it's given names.
+  // Order of preference is:
+  //    longName, envName, shortName, (error) "Option #{id}"
   ptr_name = SO_DEFINE_NAME(names);
   if (ptr_name == NULL) {
     snprintf(name, 20, "Option #%d", id);
@@ -1179,39 +1198,43 @@ static int create_canonical_name(char *name, int id, scanopt_names_t *names) {
 }
 
 
-
 static int validate_id(char *name, scanopt_names_t names[]) {
   scanopt_names_t *item = names;
   int isError = false;
 
   //  Each ID must be a positive integer
+  //  Each ID must be unique
   if (item->id <= 0) {
     fprintf(stderr, "%s: id must be a positive integer\n", name);
     isError = true;
   }
-
-  //  Each ID must be unique
   if (find_id_names(item->id, item+1) != NULL) {
     fprintf(stderr, "%s: must have a unique id\n", name);
     isError = true;
   }
-
   return isError;
-
 }
+
+#define CheckEmptyString(name, variable, value) \
+  if (isEmptyString(value)) { \
+    fprintf(stderr, "%s: %s name can't be the empty string\n", name, variable);\
+    isError = true; \
+  }
 
 static int validate_names(char *name, option_t *item) {
   scanopt_names_t *names = item->names;
   int isError = false;
 
-  // None of the names can be empty string:
-  // NULL use, but not empty ("")
+  // Names can't be empty strings: NULL is okay
+  // shortName must be a single character
+  // shortName is can't be certian characters
+  // Basic Type is restricted to: 0, 1, 2
+  // Extend Type is restricted to: SYNONYM or COMPLEMENT
+
   CheckEmptyString(name, "Long", names->longName);
   CheckEmptyString(name, "Short", names->shortName);
   CheckEmptyString(name, "Env", names->envName);
 
-  //   ShortName is a single character
-  //   ShortName can't start with ':' nor '?', '+', '-'
   if (names->shortName != NULL) {
     if (names->shortName[1] != '\0') {
        fprintf(stderr, "%s: short name must be a single character\n", name);
@@ -1228,22 +1251,27 @@ static int validate_names(char *name, option_t *item) {
         break;  
     }
   }
+  switch (SO_OPTION_TYPE(item)) {
+    case SO_TYPE_SYN:
+    case SO_TYPE_COMP:
+      break;
 
-  /////////////////////
-  // NAME TYPE CONSTRAINTS
-  //  if basic type, value must be 0, 1, 2
-  if (SO_IS_OPTION_BASIC(item)) {
-    switch(SO_OPTION_ARG(item)) {
-      case SO_ARG_NONE:
-      case SO_ARG_OPTIONAL:
-      case SO_ARG_REQUIRED:
+    case SO_TYPE_BASIC:
+      switch(SO_OPTION_ARG(item)) {
+        case SO_ARG_NONE:
+        case SO_ARG_OPTIONAL:
+        case SO_ARG_REQUIRED:
+          break;
+       default:
+         fprintf(stderr, "%s: has an invalid argument type\n", name);
+         isError = true;
         break;
-
-      default:
-        fprintf(stderr, "%s: has an invalid argument type\n", name);
-        isError = true;
-        break;
-    }
+      }
+      break;
+    default:
+      fprintf(stderr, "%s: has an invalid argument type\n", name);
+      isError = true;
+      break;
   }
   return isError;
 }
@@ -1252,9 +1280,18 @@ static int validate_names(char *name, option_t *item) {
 static int validate_variable(char *name, option_t *item) {
   int isError = false;
 
+  // If item is a BASIC type, it can't have a variable record
+  // VARIABLE TYPE CONSTRAINTS
+  //   SO_ARRAY: 
+  //     default: NULL
+  //   SO_SET/SO_UNSET:  
+  //     init: NULL, 0, 1; with default=0/1
+  //     default: NULL
+  //   SO_COUNT:  
+  //     init: NULL or an int; with default=0
+  //     default: NULL or an int; with default=1
+
   if (!SO_IS_OPTION_BASIC(item)) {
-    // This item is a syn or complement
-    // As such, it must not have a variable record
     if (item->variable != NULL) {
         fprintf(stderr, "%s: must not have an associated variable entry\n", name);
         isError = true;
@@ -1262,75 +1299,67 @@ static int validate_variable(char *name, option_t *item) {
     return isError;
   }
 
- // VARIABLE TYPE CONSTRAINTS
-    // SO_ARRAY: 
-    //   default: NULL
-    // SO_SET/SO_UNSET:  
-    //   init: NULL, 0, 1; with default=0/1
-    //   default: NULL
-    // SO_COUNT:  
-    //   init: NULL or an int; with default=0
-    //   default: NULL or an int; with default=1
-    switch (SO_VARIABLE_TYPE(item)) {
-      case SO_VAL_ARRAY:
-        if (SO_VARIABLE_DEFAULT(item) != NULL) {
-          fprintf(stderr, "%s: invalid default value specified\n", name);
-          isError = true;
-        }
-        break;
+  switch (SO_VARIABLE_TYPE(item)) {
+    case SO_VAL_ARRAY:
+      if (SO_VARIABLE_DEFAULT(item) != NULL) {
+        fprintf(stderr, "%s: invalid default value specified\n", name);
+        isError = true;
+      }
+      break;
 
-      case SO_VAL_COUNT:
-        if (SO_VARIABLE_INIT(item) == NULL) {
-          SO_VARIABLE_INIT(item) = "0";
-        }
-        if (! isInteger(SO_VARIABLE_INIT(item), NULL)) {
-          fprintf(stderr, "%s: initial value is not an integer\n", name);
-          isError = true;
-        }
-        if (SO_VARIABLE_DEFAULT(item) == NULL) {
-          SO_VARIABLE_DEFAULT(item) = "1";
-        }
-        if (! isInteger(SO_VARIABLE_INIT(item), NULL)) {
-          fprintf(stderr, "%s: default value is not an integer\n", name);
-          isError = true;
-        }
-        break;
+    case SO_VAL_COUNT:
+      if (SO_VARIABLE_INIT(item) == NULL) {
+        SO_VARIABLE_INIT(item) = "0";
+      }
+      if (! isInteger(SO_VARIABLE_INIT(item), NULL)) {
+        fprintf(stderr, "%s: initial value is not an integer\n", name);
+        isError = true;
+      }
+      if (SO_VARIABLE_DEFAULT(item) == NULL) {
+        SO_VARIABLE_DEFAULT(item) = "1";
+      }
+      if (! isInteger(SO_VARIABLE_INIT(item), NULL)) {
+        fprintf(stderr, "%s: default value is not an integer\n", name);
+        isError = true;
+      }
+      break;
 
-      case SO_VAL_SET:
-        if (SO_VARIABLE_INIT(item) == NULL) {
-          SO_VARIABLE_INIT(item) = "0";
-        }
-        // merge;
+    case SO_VAL_SET:
+      if (SO_VARIABLE_INIT(item) == NULL) {
+        SO_VARIABLE_INIT(item) = "0";
+      }
+      // merge;
 
-      case SO_VAL_UNSET:
-        if (SO_VARIABLE_INIT(item) == NULL) {
-          SO_VARIABLE_INIT(item) = "1";
-        }
-        {
-          int value = -1;;
-          if (! isInteger(SO_VARIABLE_INIT(item), &value)) {
-            fprintf(stderr, "%s: initial value must be either 0 or 1\n", name);
-            isError = true;
-          }
+    case SO_VAL_UNSET:
+      if (SO_VARIABLE_INIT(item) == NULL) {
+        SO_VARIABLE_INIT(item) = "1";
+      }
+      {
+        int value = -1;;
+        if (! isInteger(SO_VARIABLE_INIT(item), &value)) {
+          fprintf(stderr, "%s: initial value must be either 0 or 1\n", name);
+          isError = true;
+        } else {
           if ((value != 0) && (value != 1)) {
             fprintf(stderr, "%s: initial value must be either 0 or 1\n", name);
             isError = true;
           }
         }
-        if (SO_VARIABLE_DEFAULT(item) != NULL) {
-          fprintf(stderr, "%s: invalid default value provided\n", name);
-        }
-        break;
+      }
+      if (SO_VARIABLE_DEFAULT(item) != NULL) {
+        fprintf(stderr, "%s: invalid default value provided\n", name);
+      }
+      break;
 
-      default:
-        break;
-    }
+    default:
+      break;
+  }
 
-    if ((SO_VARIABLE_ADDRESS(item)) && (SO_VARIABLE_INIT(item) == NULL)){
-      fprintf(stderr, "%s: corresponding variable must have an initial value\n", name);
-      isError = true;
-    }
-    return isError;
+  if ((SO_VARIABLE_ADDRESS(item)) && (SO_VARIABLE_INIT(item) == NULL)){
+    fprintf(stderr, "%s: corresponding variable must have an initial value\n", name);
+    isError = true;
+   }
+   return isError;
 }
 
 static int validate_argument(char *name, option_t *item) {
@@ -1338,54 +1367,50 @@ static int validate_argument(char *name, option_t *item) {
 
   assert(item->variable != NULL);
 
-    // CROSS ARG_TYPE CONSTRAINTS
-    //  ARG_TYPE         VAL_TYPE      INITIAL        DEFAULT
-    //  no_argument,     SET | UNSET,  initial value
-    //  option_argument,           *,  initial value, default value
-    //  required_value,            *,  initial value
-    //
-    //  the default value is ignored, if not option_argument
-    //  if no_argument, initial value is valid on if SO_SET, UNSET, COUNT
-    switch (SO_OPTION_ARG(item)) {
-      case SO_ARG_REQUIRED:      
-        if (SO_VARIABLE_DEFAULT(item) != NULL) {
-          fprintf(stderr, "%s: superfluous default value assigned\n", name);
+  // Variable CONSTRAINTS
+  //    ARG_TYPE         VAL_TYPE      INITIAL        DEFAULT
+  //    no_argument,     SET | UNSET,  initial value
+  //    option_argument,           *,  initial value, default value
+  //    required_value,            *,  initial value
+  //
+  //  The default value is ignored, if not option_argument
+  //  If no_argument, initial value is valid on if SO_SET, UNSET, COUNT
+  //  If the variable has an address, then it must have an initial value
+
+  switch (SO_OPTION_ARG(item)) {
+    case SO_ARG_REQUIRED:      
+      if (SO_VARIABLE_DEFAULT(item) != NULL) {
+        fprintf(stderr, "%s: superfluous default value assigned\n", name);
+        isError = true;
+      }
+      break;
+
+    case SO_ARG_OPTIONAL:
+      break;
+
+    case SO_ARG_NONE:
+      if (SO_VARIABLE_DEFAULT(item) != NULL) {
+        fprintf(stderr, "%s: superfluous default value assigned\n", name);
+        isError = true;
+      }
+      switch (SO_VARIABLE_TYPE(item)) {
+        case SO_VAL_NULL:   // merge;
+        case SO_VAL_COUNT:  // merge;
+        case SO_VAL_SET:    // merge;
+        case SO_VAL_UNSET:  break;
+        default:
+          fprintf(stderr, "%s: illegal value type to an option with no arguments\n", name);
           isError = true;
-        }
-        break;
+      }
+      break;
 
-      case SO_ARG_OPTIONAL:
-        break;
-
-      case SO_ARG_NONE:
-        if (SO_VARIABLE_DEFAULT(item) != NULL) {
-          fprintf(stderr, "%s: superfluous default value assigned\n", name);
-          isError = true;
-        }
-        switch (SO_VARIABLE_TYPE(item)) {
-          case SO_VAL_NULL:   // merge;
-          case SO_VAL_COUNT:  // merge;
-          case SO_VAL_SET:    // merge;
-          case SO_VAL_UNSET:  break;
-          default:
-            fprintf(stderr, "%s: illegal value type to an option with no arguments\n", name);
-            isError = true;
-        }
-        break;
-
-      default:
-        break;
-    }
-    // END OF ARG_TYPE CONSTRAINTS
-
-
-    // If the variable has an address, then it must have an initial value
-    if ((SO_VARIABLE_ADDRESS(item)) && (SO_VARIABLE_INIT(item) == NULL)){
-      fprintf(stderr, "%s: corresponding variable must have an initial value\n", name);
-      isError = true;
-    }
-
-
+    default:
+      break;
+  }
+  if ((SO_VARIABLE_ADDRESS(item)) && (SO_VARIABLE_INIT(item) == NULL)){
+    fprintf(stderr, "%s: corresponding variable must have an initial value\n", name);
+    isError = true;
+  }
   return isError;
 }
 
@@ -1393,26 +1418,32 @@ static int validate_argument(char *name, option_t *item) {
 static int validate_complements(option_t options[]) {
   option_t *item;
   option_t *root_item;
+
+  // After all options are setup, validate that
+  // Complements are setup correctly
   int i;
   int isError = false;
 
   for (i = 0; options[i].id != 0; i++) {
+    /////////////////////
+    // COMPLEMENT CONSTRAINTS:
+    // If item is a complement
+    // The root must exist
+    // The root type must be SO_ARG_NONE
+    // The root must have a variable record
+    //   - if not, create it!
+    // The root item must be a complement
+
     item = options+i; 
 
     if (! SO_IS_OPTION_COMPLEMENT(item)) continue;
 
-    // The root must exist
     root_item = find_id(SO_OPTION_ROOT(item), options);
     if (root_item == NULL) {
       fprintf(stderr, "%s: must have a root option\n", item->name);
       isError = true;
       continue;
     }
-
-    /////////////////////
-    // COMPLEMENT CONSTRAINTS:
-    //   arg type for root must be SO_ARG_NONE
-    //      
     if (SO_OPTION_ARG(root_item) != SO_ARG_NONE){
       fprintf(stderr, "%s: complement of option must not have an associated argument.\n", root_item->name);
       isError = true;

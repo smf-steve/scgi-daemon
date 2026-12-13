@@ -131,37 +131,28 @@ typedef union  {
 } scanopt_value_t;
 
 /////////////////////////////////////////
-
-
-// External Global Variables: these are
-//   - a re-assertion of such variables
-//   - an extension of such variables
-// from getopt_long
-//
-// Each defined after each call to scanopt_next
-
-// Re-assertion:
-extern char            *optarg;
-extern int             optcount;   // Added
-extern int             optind;     // ineffective
-extern int             optopt;     // ineffective
-extern int             optreset;  
+// External Global Variables:
+//   defined to be in concert with getopt_long
+extern char            *optarg;    // reassert
+extern char            *optname;
+extern int             optcount;
 
 typedef struct {
   int             id;
-  int             opttype;    // this is the variable type.
-                  
 
-  int             optcount;   // the number of times the option was used
   char            *optname;   // the name of the option
   char            *optarg;    // the text of the option's argument
+  int             optcount;   // the number of times the option was used
+
+  int             opttype;    // this is the variable type.
   scanopt_value_t optval;     // the converted value of 
+
   char            *optenv;    // the env used to define the option
 } scanopt_result_t;
 
-
-
-typedef struct scanopt_instance_t *  scanopt_t; 
+//typedef void scanopt_t;
+//typedef void *scanopt_test2;
+typedef struct scanopt_instance_t *scanopt_t; 
 
 // Scanopt Object creation/destruction
 extern scanopt_t scanopt_new(scanopt_names_t names[], scanopt_usage_t usages[], scanopt_variable_t variables[]);
@@ -177,8 +168,6 @@ extern int scanopt_get(scanopt_t instance, int id, scanopt_result_t *results);
 
 
 #define SO_ID_ERROR     (0xffff)
-
-//extern int  scanopt_next(scanopt_t instance, int mode);
 
 #define SO_NEXT_RETURN_DEFINED  (0)   // options used on the command line
   // options that appeared on the command line or as an ENV variable
@@ -205,4 +194,6 @@ extern void scanopt_set_ondup(scanopt_t instance, int value);
   // The default 'on duplication is "SO_DUP_OVERWRITE"
   // This functions changes the default to potentially:
   //   SO_DUP_OVERWRITE, SO_DUP_IGNORE, SO_DUP_APPEND, SO_DUP_ERROR 
+
+extern void scanopt_set_maxdup(scanopt_t instance, int value);
 
