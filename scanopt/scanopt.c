@@ -144,7 +144,10 @@ extern void scanopt_set_maxdup(scanopt_t instance, int value);
 #define SO_IS_DUP_APPEND(item) (SO_VARIABLE_DUP(item) == SO_DUP_APPEND)
 
 #define SO_RESET_VARIABLE_TYPE(item, dup) \
-  item->variable->type = (SO_VARIABLE_DUP(item) & SO_DUP_MASK )| dup
+  item->variable->type = (SO_VARIABLE_TYPE(item) & SO_DUP_MASK ) | dup
+
+
+
 
 // Support Functions
 // Find and search functions
