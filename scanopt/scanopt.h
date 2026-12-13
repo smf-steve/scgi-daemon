@@ -146,6 +146,7 @@ typedef struct {
 
   int             opttype;    // this is the variable type.
   scanopt_value_t optval;     // the converted value of 
+  char            **argArray; // a argv style array
 
   char            *optenv;    // the env used to define the option
 } scanopt_result_t;

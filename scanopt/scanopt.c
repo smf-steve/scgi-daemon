@@ -323,6 +323,7 @@ char ** argArray_malloc(option_t *item, int size) {
     for (int i = 0; i <= size; i++) {
       block[i] = NULL;
     }
+    return block;
   }
   return NULL;
 }
@@ -451,7 +452,6 @@ extern int scanopt_get(scanopt_t instance, int id, scanopt_result_t *results) {
   option_t *item;
   int      complement;
 
-  memset(results, 0, sizeof(scanopt_result_t));
   item = options;
   for (; SO_IS_OPTION(item); item ++) {
     if (item->id == id) break;
@@ -465,6 +465,8 @@ extern int scanopt_get(scanopt_t instance, int id, scanopt_result_t *results) {
 
   if ((item->optcount == 0) && (item->optenv == NULL))
     define_env(item, options);
+
+  assign_variable(item, (void *) item->variable->address);
 
   finalize_option(item, results);
   optcount = item->optcount;
@@ -483,10 +485,8 @@ static void finalize_option(option_t *item, scanopt_result_t *result) {
   // Here we assign the value to the variable
 
   assign_variable(item, (void *) &(item->optval));
-  if (item->variable->address != NULL) {
-    assign_variable(item, (void *) item->variable->address);
-  }
 
+  memset(result, 0, sizeof(scanopt_result_t));
   if (result != NULL) {
     result->id       = item->id;      // this is the return value
     result->opttype  = SO_VAL_TYPE(item->variable->type);
@@ -495,7 +495,8 @@ static void finalize_option(option_t *item, scanopt_result_t *result) {
     result->optval   = item->optval;  // what has been converted
     result->optcount = item->optcount;
     result->optenv   = item->optenv;
-   
+    result->argArray = item->argArray;
+    
     if (isENV_MARKED(result->optenv)) {
       result->optenv = NULL;
     }
@@ -603,7 +604,7 @@ extern int scanopt_next(scanopt_t instance, int mode, scanopt_result_t *results)
 
     assert(SO_IS_OPTION_ROOT(item));
 
-    finalize_option(item, results);
+    assign_variable(item, (void *) item->variable->address);
     switch (mode) {
       case SO_NEXT_RETURN_NOVAR:
         if (SO_VARIABLE_ADDRESS(item) != NULL) continue;
@@ -623,6 +624,7 @@ extern int scanopt_next(scanopt_t instance, int mode, scanopt_result_t *results)
         /* merge; */
 
       case SO_NEXT_RETURN_ALL:
+        finalize_option(item, results);
         optcount = item->optcount;
         optarg = item->optarg;   // to be compatible with getopt_long
         return item->id;
@@ -1060,7 +1062,7 @@ static void assign_variable(option_t *item, void *address) {
   int  type;
   char *val = item->optarg;
 
-  assert(address != NULL);
+  if (address == NULL) return;
 
   switch (SO_VARIABLE_TYPE(item)) {
     case SO_VAL_TEXT:   (* (char **) address) = (char *) val; break;
