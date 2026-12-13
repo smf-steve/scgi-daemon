@@ -476,13 +476,7 @@ extern int scanopt_get(scanopt_t instance, int id, scanopt_result_t *results) {
 }
 
 static void finalize_option(option_t *item, scanopt_result_t *result) {
-  // this may be called more than once for a particular
-  // item during program execution.
-  // it is okay, it just assigns the variable multiple times.
-
   assert(SO_IS_OPTION_ROOT(item));
-
-  // Here we assign the value to the variable
 
   assign_variable(item, (void *) &(item->optval));
 
@@ -504,28 +498,6 @@ static void finalize_option(option_t *item, scanopt_result_t *result) {
   
   return; 
 }
-
-//next: we have four options:
-//
-//1. return nothing -- 
-//   assumption that all options have variables, and this
-//   will set all variables
-//
-//1. return defined -- but no variables
-//   assumption tht some options might not have a variable so return them
-//
-//1. return defined -- but with variables
-//   assumption, work just like getopt_long
-//
-//1. return all --
-//   assumption, want to see if an env variable has been defined
-//   for a Complement or SYN
-//   you can use get for that...
-//
-//   but here the order will be perturbed
-//
-
-
 
 
 extern int scanopt_next(scanopt_t instance, int mode, scanopt_result_t *results) {
@@ -549,47 +521,7 @@ extern int scanopt_next(scanopt_t instance, int mode, scanopt_result_t *results)
     }
   }
 
-  // scanopt_next can return 
-  // 1. all, but no utility
-  //    if a syn, then return the root info, but with the compid
-  //    if a comp, then return the root info, but with compid
-  //    why return the syn or comp... just skip it...
-
-  // 1. only those options that have been applied
-  //    (here only the root options are relevant)
-  //    but if we return only the root and they have setup 
-  //    their arm to be only the non-root... they will never see it
-  //    - but the argument is that the syn and complements are secondary
-  
-  // 1. only those options that have been applied
-  //    -- and DON'T have an associated variable
-  //
-
-
-    // Not sure of the utility of having a flag of what to return
-    // do {
-    //   current_index++;
-    //   switch (flag) {
-
-    //     case SO_OPTIONS_NOVAR:
-    //       if (item.variable != NULL);
-    //         continue;
-    //       // merge;
-
-    //     case SO_OPTIONS_DEFINED:
-    //       if (item.count == 0)
-    //         continue;
-    //       break;
-
-    //     case SO_OPTIONS_ALL:
-    //       break;
-    //    }
-    //    break;
-    // } while (true);
-
-///////////////////
-
-  memset(results, 0, sizeof(scanopt_result_t));
+  ///////////////////
   do {
     option_t *leaf;
 
