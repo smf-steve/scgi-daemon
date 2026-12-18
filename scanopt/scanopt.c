@@ -104,17 +104,20 @@ extern void scanopt_set_maxdup(scanopt_t instance, int value);
 // scanopt_names_t *names;
 //
 // The type field is a bit-field that determines
-//   1. If the option is a basic option, a synonym, or a complement
-//   1. A basic option is one of: non, required, optional
+//   1. The KIND of options: basic,synonym, or complement
+//   1. The ARG (basic option) is one of: non, required, optional
 //
-//    type =  00 00 00 xx  : SO_TYPE_BASIC:  xx is the ARG_TYPE
-//    type =  xx 00 00 00  : !SO_TYPE_BASIC: xx determines syn or comp
-//    type =  00 xx xx xx  : !SO_TYPE_BASIC: xx xx xx is an option id
+//    arg  =  00 00 00 xx  : SO_TYPE_BASIC:  xx is the ARG_TYPE
+//    kind =  xx 00 00 00  : !SO_TYPE_BASIC: xx determines syn or comp
+//    root =  00 xx xx xx  : !SO_TYPE_BASIC: xx xx xx is an option id
 
 #define SO_OPTION_NAME(item)  (item->name)
+
+#define SO_OPTION_TYPE(item)  (item->names->type)
+#define SO_OPTION_KIND(item)  (item->names->type & (0xFF << 24))
 #define SO_OPTION_ROOT(item)  (item->names->type & 0x00FFFFFF)
-#define SO_OPTION_TYPE(item)  (item->names->type & (0xFF << 24))
 #define SO_OPTION_ARG(item)   (item->names->type & 0xFF)
+
 
 #define SO_NAME(item, tag)    (item->names->tag)
 
@@ -129,10 +132,10 @@ extern void scanopt_set_maxdup(scanopt_t instance, int value);
 #define SO_IS_VARIABLE_FLAG(item)  ((item->variable->type == SO_FLAG) || (item->variable->type == SO_NFLAG))
 
 #define SO_IS_OPTION(item)             (item->id != 0)
-#define SO_IS_OPTION_ROOT(item)        (SO_OPTION_TYPE(item) == SO_TYPE_BASIC)
-#define SO_IS_OPTION_BASIC(item)       (SO_OPTION_TYPE(item) == SO_TYPE_BASIC)
-#define SO_IS_OPTION_SYNONYM(item)     (SO_OPTION_TYPE(item) == SO_TYPE_SYN)
-#define SO_IS_OPTION_COMPLEMENT(item)  (SO_OPTION_TYPE(item) == SO_TYPE_COMP)
+#define SO_IS_OPTION_ROOT(item)        (SO_OPTION_KIND(item) == SO_TYPE_BASIC)
+#define SO_IS_OPTION_BASIC(item)       (SO_OPTION_KIND(item) == SO_TYPE_BASIC)
+#define SO_IS_OPTION_SYNONYM(item)     (SO_OPTION_KIND(item) == SO_TYPE_SYN)
+#define SO_IS_OPTION_COMPLEMENT(item)  (SO_OPTION_KIND(item) == SO_TYPE_COMP)
 
 // definitions associated the variable->type
 #define SO_VAL_TYPE(type)  (type & 0x00f0)
@@ -153,6 +156,7 @@ extern void scanopt_set_maxdup(scanopt_t instance, int value);
 // Find and search functions
 static option_t *find_id(int id, option_t options[]);
 static option_t *find_shortName(int ch, option_t options[]);
+static option_t *find_type(int type, option_t options[]);
 
 static scanopt_names_t    *find_id_names(int id, scanopt_names_t names[]);
 static scanopt_usage_t    *find_id_usage(int id, scanopt_usage_t usage[]);
@@ -161,6 +165,9 @@ static scanopt_variable_t *find_id_variable(int id, scanopt_variable_t variable[
 
 
 static int isInteger(char * str, int * value);
+static int isLong(char * str, long * value);
+static int isFloat(char * str, float* value);
+static int isDouble(char * str, double * value);
 
 
 static int create_canonical_name(char *name, int id, scanopt_names_t *item);
@@ -444,7 +451,6 @@ extern int scanopt_scan(scanopt_t instance, int argc, char *argv[]) {
 // FOLLOW UP..  when error above...
 
 
-
 extern int scanopt_get(scanopt_t instance, int id, scanopt_result_t *results) {
   option_t *options = instance->options;
   int      optmax = instance->size;  // ???
@@ -490,7 +496,7 @@ static void finalize_option(option_t *item, scanopt_result_t *result) {
     result->optcount = item->optcount;
     result->optenv   = item->optenv;
     result->argArray = item->argArray;
-    
+
     if (isENV_MARKED(result->optenv)) {
       result->optenv = NULL;
     }
@@ -572,149 +578,266 @@ extern int scanopt_next(scanopt_t instance, int mode, scanopt_result_t *results)
 }
 
   
+void print_short_option(char *name, int type, char *format, void * next) {
+
+  if (name != NULL) {
+    fprintf(stdout, "-%s", name);
+ 
+    switch(type) {
+      case SO_ARG_OPTIONAL:
+        // no space before the option
+        fprintf(stdout, "[%s]", format);
+        break;
+
+      case SO_ARG_REQUIRED:
+        fprintf(stdout, " %s", format);
+        break;
+
+      default:
+        break;
+    }
+    if (next != NULL) {
+      fprintf(stdout, ", ");
+    }
+  }
+  return;
+}
+
+void print_long_option(char *name, int type, char *format, void * next) {
+
+  if (name != NULL) {
+    fprintf(stdout, "--%s", name);
+ 
+    switch(type) {
+      case SO_ARG_OPTIONAL:
+        fprintf(stdout, "[=%s]", format);
+        break;
+
+      case SO_ARG_REQUIRED:
+        fprintf(stdout, "=%s", format);
+        break;
+
+      default:
+        break;
+    }
+    if (next != NULL) {
+      fprintf(stdout, ", ");
+    }
+  }
+  return;
+}
+
 extern void scanopt_usage_options(scanopt_t instance, char *indent) {
-  option_t *options = instance->options;
+  option_t *item    = instance->options;
   int      optmax   = instance->size;
-  option_t *item;
-  char     *format;
+  char     *format; // arg format
+  char     *init;   // initialization value
 
-  scanopt_names_t *names;
+  option_t *next;
+  option_t *complement;
+  option_t *synonym;
+  int type;
+
   scanopt_usage_t *usage;
-  scanopt_variable_t *variable;
 
-  fprintf(stdout, "Options\n");
+  fprintf(stdout, "OPTIONS\n");
 
-  for (int i = 0; i < optmax; i++) {
-    names = options[i].names;
-    usage = options[i].usage;
-    variable = options[i].variable;
+  for (; item->id != 0; item++) {
+    usage = item->usage;
 
     if (usage == NULL) continue;
+    if (! SO_IS_OPTION_ROOT(item)) continue;
 
     // must have at least a longName or shortName to be a proper option
-    if ((names->longName == NULL) && (names->shortName == NULL)) {
+    if ((SO_NAME(item, longName) == NULL) && (SO_NAME(item, shortName) == NULL)) {
       continue;
     }
 
     fprintf(stdout, "%s", indent);
 
-    format = "arg";
-    if (usage->format != NULL)  format = usage->format;
+    complement = find_type(SO_COMP(item->id), item);
+    synonym = find_type(SO_SYN(item->id), item);
 
+    format="arg";
+    init=SO_VARIABLE_INIT(item);
 
-    // SHORT NAME
-    if (names->shortName != NULL) {
-      fprintf(stdout, "-%s", names->shortName);
- 
-      switch(names->type) {
-        case SO_ARG_OPTIONAL:
-          // no space before the option
-          fprintf(stdout, "[%s]", format);
-          break;
-
-         case SO_ARG_REQUIRED:
-          fprintf(stdout, " %s", format);
-          break;
-      }
-      if (names->longName != NULL) {
-        fprintf(stdout, ", ");
+    if (usage->format != NULL)  {
+      format = usage->format;
+    } else {
+      switch (SO_VARIABLE_TYPE(item)) {
+        //case SO_VAL_SET:    init="unset";      break;
+        //case SO_VAL_UNSET:  init="set";        break;
+        case SO_VAL_COUNT:  format="<int>";    break;
+        case SO_VAL_INT:    format="<int>";    break;
+        case SO_VAL_LONG:   format="<long>";   break;
+        case SO_VAL_FLOAT:  format="<float>";  break;
+        case SO_VAL_DOUBLE: format="<double>"; break;
+        default: break;
       }
     }
 
-    /// LONG NAME
-    if (names->longName != NULL) {
-      fprintf(stdout, "--%s", names->longName);
-      switch(names->type) {
-        case SO_ARG_OPTIONAL:
-          // no space before the option
-          fprintf(stdout, "[=%s]", format);
-          break;
+    if (complement != NULL) {
+      init=item->name;
+    }
 
-        case SO_ARG_REQUIRED:
-          fprintf(stdout, "=%s", format);
-          break;
-      }
+    // Handle the primary name and any synonyms
+    next = item;
+    type  = SO_OPTION_ARG(item);
+    do {
+      print_short_option(SO_NAME(next, shortName), type, format, (void *) SO_NAME(next, longName));
+      print_long_option(SO_NAME(next, longName), type, format, (void *) synonym);      
+      if (synonym == NULL) break;
+      next = synonym;
+      synonym = find_type(SO_SYN(item->id), synonym+1);
+    } while (true);
+
+    // Handle the complements
+    if (complement != NULL) {
+      assert(SO_VARIABLE_DEFAULT(item) == NULL);
+
+      fprintf(stdout, "\tComplement/s: ");
+      next = complement;
+      do {
+        print_short_option(SO_NAME(next, shortName), type, format, (void *) SO_NAME(next, longName));
+        print_long_option(SO_NAME(next, longName), type, format, (void *) complement);      
+        next = complement;
+        complement = find_type(SO_COMP(item->id), complement+1);
+      } while (complement != NULL);
+    } 
+
+    if (SO_VARIABLE_DEFAULT(item) != NULL) {
+      assert(SO_OPTION_ARG(item) == SO_ARG_OPTIONAL);
+      fprintf(stdout, "\t\t(Default: %s)", SO_VARIABLE_DEFAULT(item));
     }
     fprintf(stdout, "\n");
+
+    // Handle the initial value
+    if(SO_VARIABLE_INIT(item) != NULL){
+      switch (SO_VARIABLE_TYPE(item))  {
+        case SO_VAL_NULL:
+        case SO_VAL_ARRAY:
+        case SO_VAL_SET:
+          break;
+
+        case SO_VAL_UNSET:
+          fprintf(stdout, "%s%s(NFlag initialized to: set)\n", indent, indent);
+          break;
+
+        case SO_VAL_COUNT:
+          fprintf(stdout, "%s%s(Counter initialized to: %s)\n", indent, indent, SO_VARIABLE_INIT(item) );
+          break;
+
+        default:
+          fprintf(stdout, "%s%s(Initialized to: %s)\n", indent, indent, SO_VARIABLE_INIT(item) );
+          break;
+      }
+    }
 
     // DESCRIPTION
-    if (usage->text != NULL) {
-      fprintf(stdout, "%s%s%s\n", indent, indent, usage->text);
-    }
+    if (usage->text != NULL)  fprintf(stdout, "%s%s%s\n", indent, indent, usage->text);
     
-    if (variable->defaultValue != NULL) {
-      fprintf(stdout, "\n%s%sDEFAULT: %s", indent, indent, variable->defaultValue);
-    }
-    if (names->envName != NULL) {
-      fprintf(stdout, "\n%s%sENVIRONMENT VARIABLE: %s\n", indent, indent, names->envName);
+    // Should this be a list of ENV names
+    // how to handle complements and synonyms
+    complement = find_type(SO_COMP(item->id), item);
+    synonym = find_type(SO_SYN(item->id), item);
+
+
+    if (SO_NAME(item, envName) != NULL) {
+      fprintf(stdout, "\n%s%sEnvironment Variable/s: %s\n", indent, indent, SO_NAME(item, envName));
     }
     fprintf(stdout, "\n");
+  }
+  return;
+}
+
+
+    
+void print_env(option_t *item, char *indent) {
+  char *format;
+
+  format = item->usage->format;
+  if (format == NULL)  format = "arg";
+
+  fprintf(stdout, "%s%s=", indent, SO_NAME(item, envName));
+  switch(SO_OPTION_ARG(item)) {
+    case SO_ARG_NONE: break;
+
+    case SO_ARG_OPTIONAL:
+      fprintf(stdout, "[%s]", format);
+      //if (SO_VARIABLE_DEFAULT(item) != NULL) {
+      //  fprintf(stdout, "%s(Default %s=%s)", indent, format, SO_VARIABLE_DEFAULT(item));
+      //}
+      break;
+
+    case SO_ARG_REQUIRED:
+      fprintf(stdout, "%s", format);
+      break;
   }
   return;
 }
 
 
 extern void scanopt_usage_envs(scanopt_t instance, char *indent) {
-  option_t *options = instance->options;
-  int      optmax   = instance->size;
-  option_t *item;
-
-  scanopt_names_t *names;
-  scanopt_usage_t *usage;
-  scanopt_variable_t *variable;
-
+  option_t *item   = instance->options;
   char     *format;
+  int       covered;
 
+  fprintf(stdout, "ENVIRONMENT\n");
 
-  fprintf(stdout, "Environment\n");
+  // Process all of the envs that are NOT covered
+  item   = instance->options;
+  for (; item->id != 0; item++) {
+    if (SO_NAME(item, envName) == NULL) continue;
+    if (!SO_IS_OPTION_ROOT(item)) continue; 
 
-  for (int i = 0; i < optmax; i++) {
-    names = options[i].names;
-    usage = options[i].usage;
-    variable = options[i].variable;
+    covered = strcmp(item->name, SO_NAME(item, envName));
+    if (covered) continue;
 
-    if (names->envName == NULL) continue;
+    print_env(item, indent);  //  Env=<format>
 
-    fprintf(stdout, "%s", indent);
-
-    format = "arg";
-    if (usage->format != NULL) format = usage->format;
-    
-    fprintf(stdout, "%s", names->envName);
-
-    switch(names->type) {
-      case SO_ARG_NONE: break;
-      case SO_ARG_OPTIONAL:
-        // no space before the option
-        fprintf(stdout, "=[%s]", format);
-        break;
-
-      case SO_ARG_REQUIRED:
-        fprintf(stdout, "=%s", format);
-        break;
+    if (item->usage->text != NULL) {
+      fprintf(stdout, "\n%s%s%s\n", indent, indent, item->usage->text);
+    }
+    if ( SO_VARIABLE_INIT(item) != NULL) {
+       fprintf(stdout, "%s%s%sInitialized: %s\n", indent, indent, indent, SO_VARIABLE_INIT(item));
     }
     fprintf(stdout, "\n");
-    // Two main options:
-    //   1. it is a covered by a command line option
-    //   1. it is NOT covered by a command line option
+  }
 
-    if (names->longName != NULL)
-      fprintf(stdout, "%s%sSee --%s above.\n", indent, indent, names->longName);
+  // Process all the envs that are covered
+  item   = instance->options;
+  for (; item->id != 0; item++) {
+    if (SO_NAME(item, envName) == NULL) continue;
 
-    if ((names->longName == NULL) && (names->shortName != NULL))
-      fprintf(stdout, "%s%sSee --%s above.\n", indent, indent, names->shortName);
+    //ID, SYN(id), NULL, NULL, "env"   --> See --d
+    //ID, COMP(id), NULL, NULL, "env"  --> See --d   (Complement)
+    int covered = strcmp(item->name, SO_NAME(item, envName));
+    if (!covered) continue;
 
-    if ((names->longName == NULL) && (names->shortName == NULL)) {
-      if (usage->text != NULL) {
-        fprintf(stdout, "%s%s%s\n", indent, indent, usage->text);
-      }
-      if (variable->defaultValue != NULL) {
-        fprintf(stdout, "%s%sDEFAULT: %s\n", indent, indent, variable->defaultValue);
+    print_env(item, indent);
+
+
+    option_t *root = item;
+    if (!SO_IS_OPTION_ROOT(item)) {
+      root = find_id(SO_OPTION_ROOT(item), instance->options);
+    }
+
+    fprintf(stdout, "\t\t");
+    if (SO_NAME(root, longName) != NULL) 
+      fprintf(stdout, "See --%s above.", SO_NAME(root, longName));
+    else 
+      fprintf(stdout, "See -%s above.", SO_NAME(root, shortName));
+
+    if (SO_IS_OPTION_COMPLEMENT(item)) {
+      fprintf(stdout, "  (Complement)\n");
+      if (item->usage->text != NULL) {
+        fprintf(stdout, "%s%s%s%s", indent, indent, indent, item->usage->text);
       }
     }
+    fprintf(stdout, "\n");
   }
-  return;
 }
+
 
 
 
@@ -795,6 +918,15 @@ static scanopt_names_t *find_id_names(int id, scanopt_names_t names[]) {
   return NULL;
 }
 
+
+static option_t *find_type(int type, option_t options[]) {
+  option_t   *item = options;
+
+  for (; item->id != 0; item++) {
+    if (SO_OPTION_TYPE(item) == type) return item;
+  }
+  return NULL;
+}
 
 static option_t *find_shortName(int ch, option_t options[]) {
   option_t        *item;
@@ -900,7 +1032,7 @@ static int define_env(option_t *item, option_t options[]) {
 
   if (apply_env(item)) return true;
  
-  for (leaf=options; SO_IS_OPTION(leaf) != 0; leaf++) {
+  for (leaf = options; SO_IS_OPTION(leaf) != 0; leaf++) {
     if (SO_IS_OPTION_ROOT(leaf)) continue;
     if (SO_OPTION_ROOT(leaf) != item->id) continue;
     
@@ -992,29 +1124,53 @@ static int apply_env(option_t *item) {
 
 static void assign_variable(option_t *item, void *address) {
   int  type;
-  char *val = item->optarg;
+  char *str = item->optarg;
+  char *endptr;
 
   if (address == NULL) return;
 
   switch (SO_VARIABLE_TYPE(item)) {
-    case SO_VAL_TEXT:   (* (char **) address) = (char *) val; break;
+    case SO_VAL_TEXT:   
+      (* (char **) address) = (char *) str;    break;
 
     case SO_VAL_SET:
     case SO_VAL_UNSET:
-    case SO_VAL_COUNT:  (* (int *) address) = item->optval.iVal; break;
+    case SO_VAL_COUNT:  
+      (* (int *) address) = item->optval.iVal; break;
 
-    case SO_VAL_INT:    (* (int *) address) = atoi((char *) val); break;
-
-    case SO_VAL_LONG:   (* (int *) address) = atol((char *) val); break;
-
-    case SO_VAL_FLOAT:  (* (float *) address) = (float) atof((char *) val); break;
-
-    case SO_VAL_DOUBLE: (* (double *) address) = atof((char *)val); break;
-
-    case SO_VAL_ARRAY:  (* (char ***) address) = item->argArray; break;
+    case SO_VAL_ARRAY:  
+      (* (char ***) address) = item->argArray; break;
 
     default:
-      assert(false);
+      if (isEmptyString(str)) {
+        fprintf(stderr, "%s: Invalid Empty String as argument\n", item->name);
+        exit(1);
+      }
+
+      switch (SO_VARIABLE_TYPE(item)) {
+        case SO_VAL_INT: 
+          (* (int *) address) = strtol(str, &endptr, 0);
+          break;
+
+        case SO_VAL_LONG:
+          (* (long *) address) = strtol(str, &endptr, 0);
+          break;
+
+        case SO_VAL_FLOAT:
+          (* (float *) address) = strtof(str, &endptr);
+          break;
+
+        case SO_VAL_DOUBLE:
+          (* (double *) address) = strtod(str, &endptr);          
+          break;
+
+        default:
+          assert(false);
+      }
+      if (endptr[0] != '\0') {
+        fprintf(stderr, "%s: Argument \"%s\" is not of the correct type\n", item->name, str);
+        exit(1);
+      }
   }
   return;
 }
@@ -1037,7 +1193,7 @@ static void create_optstring(char *opt_string, int length, option_t options[]) {
 
     if (names->shortName != NULL) {
       opt_string[x] = names->shortName[0]; x++;
-      switch (names->type) {
+      switch (SO_OPTION_ARG(item)) {
         case SO_ARG_NONE:  break;
         case SO_ARG_OPTIONAL:
           opt_string[x] = ':'; x++;
@@ -1113,8 +1269,8 @@ static int isInteger(char * str, int * value_p) {
 //////////////////////////////////////
 //  Validation Checks
 
-#define SO_DEFINE_NAME(names) ((names->longName != NULL)? names->longName : \
-                              ((names->envName  != NULL)? names->envName : names->shortName))
+#define SO_DEFINE_NAME(names) ((names->longName  != NULL)? names->longName : \
+                              ((names->shortName != NULL)? names->shortName : names->envName))
 
 static int create_canonical_name(char *name, int id, scanopt_names_t *names) {
   int isError = false;
@@ -1122,7 +1278,7 @@ static int create_canonical_name(char *name, int id, scanopt_names_t *names) {
 
   // Canonical Name of an item is one of it's given names.
   // Order of preference is:
-  //    longName, envName, shortName, (error) "Option #{id}"
+  //    longName, shortName, envName, (error) "Option #{id}"
   ptr_name = SO_DEFINE_NAME(names);
   if (ptr_name == NULL) {
     snprintf(name, 20, "Option #%d", id);
@@ -1188,7 +1344,7 @@ static int validate_names(char *name, option_t *item) {
         break;  
     }
   }
-  switch (SO_OPTION_TYPE(item)) {
+  switch (SO_OPTION_KIND(item)) {
     case SO_TYPE_SYN:
     case SO_TYPE_COMP:
       break;
