@@ -78,7 +78,7 @@ typedef struct {
 
 // Common variable types
 ////  The three default
-#define SO_ARG        (SO_VAL_TEXT  | SO_DUP_OVERWRITE)
+#define SO_ARGUMENT   (SO_VAL_TEXT  | SO_DUP_OVERWRITE)
 #define SO_OPTIONAL   (SO_VAL_TEXT  | SO_DUP_OVERWRITE)
 #define SO_NONE       (SO_VAL_NULL  | SO_DUP_OVERWRITE)
 ////  The extended types
