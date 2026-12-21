@@ -186,8 +186,8 @@ extern int scanopt_get(scanopt_t instance, int id, scanopt_result_t *results);
 
 
 // Usage related Functions
-extern void scanopt_usage_options(scanopt_t instance, char *indent);
-extern void scanopt_usage_envs(scanopt_t instance, char *indent);
+extern void scanopt_usage_options(scanopt_t instance);
+extern void scanopt_usage_envs(scanopt_t instance);
 
 
 // Miscellaneous Functions
