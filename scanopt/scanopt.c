@@ -586,7 +586,7 @@ extern int scanopt_next(scanopt_t instance, int mode, scanopt_result_t *results)
 }
 
   
-void print_option_shortName(char *name, int type, char *format, void * next) {
+static void print_option_shortName(char *name, int type, char *format, void * next) {
 
   if (name != NULL) {
     fprintf(stdout, "-%s", name);
@@ -611,7 +611,7 @@ void print_option_shortName(char *name, int type, char *format, void * next) {
   return;
 }
 
-void print_option_longName(char *name, int type, char *format, void * next) {
+static void print_option_longName(char *name, int type, char *format, void * next) {
 
   if (name != NULL) {
     fprintf(stdout, "--%s", name);
@@ -635,12 +635,12 @@ void print_option_longName(char *name, int type, char *format, void * next) {
   return;
 }
 
-void print_indent(int level) {
+static void print_indent(int level) {
   for (int i=0; i < level; i++) fprintf(stdout, "  ");
     return;
 }
 
-void print_option_text(int indent, char *text){
+static void print_option_text(int indent, char *text){
   // COLUMNS=80
   // set max to be .75% --> 60
 
@@ -652,21 +652,21 @@ void print_option_text(int indent, char *text){
   }
 
 }
-void print_option_default(char *text){
+static void print_option_default(char *text){
   if(text != NULL) {
     fprintf(stdout, "\t\t(Default: %s)", text);
   }
   return;
 }
 
-void print_option_X(char *tag, char *text){
+static void print_option_X(char *tag, char *text){
   if(text == NULL) return;
 
   fprintf(stdout, "\t\t(%s %s)", tag, text);
   return;
 }
 
-void print_option_init(int indent, char *init, int type) {
+static void print_option_init(int indent, char *init, int type) {
     if(init != NULL){
       switch (type)  {
         case SO_VAL_NULL:
@@ -700,7 +700,7 @@ void print_option_init(int indent, char *init, int type) {
 //    fprintf(stdout, "\n");
 
 
-void print_option_env(int indent, char *name) {
+static void print_option_env(int indent, char *name) {
   if (name != NULL) {
     print_indent(indent);
     fprintf(stdout, "Environment Variable: %s\n", name);
@@ -729,7 +729,7 @@ char * format_blah(int type, char *format) {
 }
 
 
-void print_option_header(int indent, option_t *item, int type, char *format, char *X, char *X_val){
+static void print_option_header(int indent, option_t *item, int type, char *format, char *X, char *X_val){
   print_indent(indent);
   print_option_shortName(SO_NAME_SHORT(item), type, format, (void *) SO_NAME_LONG(item));
   print_option_longName(SO_NAME_LONG(item), type, format, (void *) NULL);      
@@ -738,7 +738,7 @@ void print_option_header(int indent, option_t *item, int type, char *format, cha
   return;
 }
 
-void print_option(int indent, option_t *item, int type, char *format, char *X, char *X_val){
+static void print_option(int indent, option_t *item, int type, char *format, char *X, char *X_val){
   print_option_header(indent, item, type, format, X, X_val);
   print_option_text(indent+1, SO_USAGE_TEXT(item));
   print_option_init(indent+2, SO_VARIABLE_INIT(item), type);
@@ -805,7 +805,7 @@ extern void scanopt_usage_options(scanopt_t instance) {
 
 
     
-void print_option_envName(int indent, char *name, int type, char *format) {
+static void print_option_envName(int indent, char *name, int type, char *format) {
 
   print_indent(indent);
   fprintf(stdout, "%s=", name);
@@ -1330,7 +1330,11 @@ static int assign_canonical_name(option_t *item, scanopt_names_t *names) {
     sprintf(item->name, "-%s", names->shortName);
     return false;
   }
-  
+  if (names->envName != NULL) {
+    sprintf(item->name, "-%s", names->envName);
+    return false;
+  }
+
   snprintf(item->name, 20, "Option #%d", item->id);
   fprintf(stderr, "%s: needs a name\n", item->name);
   return true;
