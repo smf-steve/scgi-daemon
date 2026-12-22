@@ -1,6 +1,9 @@
 TARGETS=libscanopt.a
 INCLUDES=scanopt.h
 CFLAGS=-g
+SRC=scanopt.c validate.c print.c
+OBJS=scanopt.o validate.o print.o
+
 STH_DIR=
 TEST_CASES=
 
@@ -11,7 +14,7 @@ install: all
 	cp $(TARGETS) ../lib/
 	cp $(INCLUDES) ../include/
 
-libscanopt.a: scanopt.o
+libscanopt.a: $(OBJS)
 	$(AR) -rcs $@ $<
 
 
