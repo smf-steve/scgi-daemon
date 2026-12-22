@@ -3,6 +3,54 @@
 //    print the usage (--help) of associated with the command
 //    line
 //
+// Description:
+//   The two external subroutines print out the options and the 
+//   associated environment variables in a standard form.  The 
+//   user can make a call to these routines as part of their 
+//   (potiential) "print_usage" subroutine.
+//
+//   The format of the output is as shown below:
+//
+//   Note: a notable is one of the following
+
+
+// extern void scanopt_usage_options(scanopt_t instance);
+//
+// OPTIONS
+//   // List of Primary Options
+//   -s[arg], --long[=arg]                     (Default: val)
+//     <description>
+//       Initialization line
+//       Associated Environment Variable
+//
+//     // List of Synonyms
+//     -s[arg] --syn                       (Synonym of --long)
+//       <description>
+//       Associated Environment Variable
+//
+//    // List of Complements
+//     -c[arg] --comp                   (Complement of --long)
+//       <description>
+//       Associated Environment Variable
+//
+//
+// extern void scanopt_usage_envs(scanopt_t instance);
+//
+// ENVIRONMENT
+//   // List of ENVs that don't have a primary option
+//   ENV_OPT=[arg]                  (Default: value)
+//     <description>
+//       Initialization line
+// 
+//   // List of ENVs that have a primary option
+//   ENV_ARG=arg               See --option above.
+//   ENV_NONE=         See --primary above. (Complement)
+//     <description>
+// 
+
+
+
+
 
 #include <unistd.h>
 #include <stdio.h>
@@ -16,6 +64,11 @@
 #include "scanopt.h"
 #include "scanopt_internal.h"
 
+// External Subroutines
+extern void scanopt_usage_options(scanopt_t instance);
+extern void scanopt_usage_envs(scanopt_t instance);
+
+// Static Subroutines
 static void print_option(int indent, option_t *item, int type, char *format, char *tag, char *text);
 static void print_option_header(int indent, option_t *item, int type, char *format, char *tag, char *text);
 static void print_option_shortName(char *name, int type, char *format, void *next);
@@ -92,7 +145,9 @@ extern void scanopt_usage_options(scanopt_t instance) {
 extern void scanopt_usage_envs(scanopt_t instance) {
   option_t *item   = instance->options;
   char     *format = NULL;
-  int       covered;
+  int      type;
+  int      covered;
+  int      indent = 1;
 
   fprintf(stdout, "ENVIRONMENT\n");
 
@@ -105,19 +160,17 @@ extern void scanopt_usage_envs(scanopt_t instance) {
     if (!SO_IS_NAME_ENV(item)) continue;
 
     format = format_default(SO_VARIABLE_TYPE(item), SO_USAGE_FORMAT(item));
-    print_option_envName(1, SO_NAME_ENV(item), SO_TYPE(item), format);  //  Env=<format>
-    // validate type
+    type  = SO_ARG(item);
 
-    if (SO_USAGE_TEXT(item) != NULL) {
-      fprintf(stdout, "\n");
-      print_indent(2);
-      fprintf(stdout, "%s\n", SO_USAGE_TEXT(item));
-    }
-    if ( SO_VARIABLE_INIT(item) != NULL) {
-      print_indent(3);
-       fprintf(stdout, "Initialized: %s\n", SO_VARIABLE_INIT(item));
-    }
+    // equiv of print_option but for an ENV
+    print_option_envName(indent, SO_NAME_ENV(item), SO_TYPE(item), format);
+    print_option_notable("Default:", SO_VARIABLE_DEFAULT(item));    
     fprintf(stdout, "\n");
+
+    print_option_text(indent+1, SO_USAGE_TEXT(item));
+    print_option_init(indent+2, SO_VARIABLE_INIT(item), type);
+    fprintf(stdout, "\n");
+
   }
 
   // Now Process all of the envs that ARE associated 
