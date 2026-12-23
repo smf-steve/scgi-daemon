@@ -11,8 +11,13 @@
 //
 //   The format of the output is as shown below:
 //
-//   Note: a notable is one of the following
-
+// Enhancements:
+//   - print_text should print the text in a block
+//   - need a routine to aid in the formating
+//     - set tabs
+//     - submit stuff to be printed using tabs (for alignment)
+//     - translate tabs to the number of appropriate spaces
+//   (* tabs are currently, add enough space to get to 8 characters)
 
 // extern void scanopt_usage_options(scanopt_t instance);
 //
@@ -175,7 +180,6 @@ extern void scanopt_usage_envs(scanopt_t instance) {
 
   // Now Process all of the envs that ARE associated 
   // with a proper option: I.e., the NAME is !== the envName
-
   item   = instance->options;
   for (; item->id != 0; item++) {
     if (SO_NAME_ENV(item) == NULL) continue;
@@ -184,7 +188,7 @@ extern void scanopt_usage_envs(scanopt_t instance) {
     //ID, SYN(id), NULL, NULL, "env"   --> See --d
     //ID, COMP(id), NULL, NULL, "env"  --> See --d   (Complement)
 
-    print_option_envName(1, SO_NAME_ENV(item), SO_TYPE(item), format);  //  Env=<format>
+    print_option_envName(indent, SO_NAME_ENV(item), SO_TYPE(item), format);  //  Env=<format>
 
     option_t *root = item;
     if (!SO_IS_ROOT(item)) {
@@ -194,10 +198,7 @@ extern void scanopt_usage_envs(scanopt_t instance) {
 
     if (SO_IS_COMPLEMENT(item)) {
       fprintf(stdout, "  (Complement)\n");
-      if (SO_USAGE_TEXT(item) != NULL) {
-        print_indent(3);
-        fprintf(stdout, "%s", SO_USAGE_TEXT(item));
-      }
+      print_option_text(indent+1, SO_USAGE_TEXT(item));
     }
     fprintf(stdout, "\n");
   }
