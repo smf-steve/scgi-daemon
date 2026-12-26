@@ -19,52 +19,57 @@
 //   issue should not be problematic.
 //   
 
-// T E M P
-int indent = 10;
-int c_pos = 0;   // the current position
-int width = 60;
-int tabs[] = { 10, 20, 30};
-// 
-
 
 #define position(h)     h->position 
 #define left_margin(h)  h->left_margin
 #define file(h)         h->file
+#define last_bp(h)      h->last_break_point
 #define tabs_stops(h)   h->tabs_stops
 #define right_margin(h) h->right_margin
 
+#define MAX_TABS        (20)
+#define DEFAULT_COLUMNS (80)
 
-typedef struct tabs_struct_t {
-  int  position;         // the current position
+typedef struct {
   FILE *file;
   int  left_margin;
-  int  tabs_stops[MAX_TABS];   // implicitly, the last tab is width
+  int  tabs_stops[MAX_TABS];
+  int  last_break_point;
   int  right_margin;
+  int  position;
 } i_tabs_t;
 
 
 #define isEmptyString(s)  ((s != NULL) && (s[0] == '\0'))
 static int isInteger(char * str, int * value_p);
-static int to_next_tab_stop(int c_pos);
+static int to_next_tab_stop(i_tabs_t *ref, int position);
 static void print_spaces(FILE *file, int count);
-static char * skip_over_whitespace(char *ptr);      
+static char * skip_over_whitespace(char *str);      
 
 
 int main(int argc, char *argv[]) {
-  tab_printf(stdout, "just print%d it", 22);
-  tab_printf(stdout, "\n");
-  tab_printf(stdout, "hello\thello%s\thello\nnewline", "+++++++");
-  tab_printf(stdout, "\nhello thello thello\t\t\tn e w l i n e");
-  tab_printf(stdout, "newlinehello\thello\thello\t\t\tn e w l i n e");
-  tab_printf(stdout, "Lorem ipsum is a dummy or placeholder text commonly usedin graphic design, publishing, and web development. It is typically a corrupted version of De finibus bonorum et malorum");
-  tab_printf(stdout, "\n\ndone\n");
+  tabs_t handle;
+  handle = tabs_fopen(stdout);
+
+  tabs_printf(handle, "just print%d it", 22);
+  tabs_printf(handle, "\n");
+  tabs_printf(handle, "hello\thello%s\thello\nnewline", "+++++++");
+  tabs_printf(handle, "\nhello thello thello\t\t\tn e w l i n e");
+  tabs_printf(handle, "newlinehello\thello\thello\t\t\tn e w l i n e");
+  tabs_printf(handle, "Lorem ipsum is a dummy or placeholder text commonly usedin graphic design, publishing, and web development. It is typically a corrupted version of De finibus bonorum et malorum");
+  tabs_printf(handle, "\n\ndone\n");
+
+  tabs_fopen(handle);
+
   return 0;
 }
 
-extern tabs_t tabs_open(FILE *file) {
+extern tabs_t tabs_fopen(FILE *file) {
   i_tabs_t *ref;
+
   ref = malloc(sizeof(i_tabs_t));
   tabs_reset( (tabs_t) ref);
+  file(ref) = file;
   return (tabs_t) ref;
 }
 
@@ -73,16 +78,24 @@ extern void tabs_reset(tabs_t handle) {
 
   position(ref)    = 0;
   left_margin(ref) = 0;
-  // file(ref)      
-  for (int i=0; i < MAX_TABS; i++)  tabs_stops(ref)[i] = 0;
-  right_margin(ref) = isInteger(getenv("COLUMNS"), &right_margin(ref));
+  // file(ref)     
+  last_bp(ref) = -1;
+
+  for (int i=0; i < MAX_TABS; i++)  
+    tabs_stops(ref)[i] = 0;
+
+  right_margin(ref) = DEFAULT_COLUMNS;
+  char * temp = getenv("COLUMNS");
+  if (temp != NULL) {
+    isInteger(temp, &right_margin(ref));
+  }
   return;
 }
 
-extern void tabs_set_left_margin(tabs_t handle, int indent) {
+extern void tabs_set_left_margin(tabs_t handle, int left_margin) {
   i_tabs_t *ref = handle;
 
-  left_margin(ref) = indent;
+  left_margin(ref) = left_margin;
   return;
 }
 
@@ -143,15 +156,32 @@ extern void tabs_set_stop_percent(tabs_t handle, int pos[]) {
   return;
 }
 
-
+// Line endings on various operating systems differ. The table
+// belows shows that a combination of the ASCII characters of
+// carriage return (cr: '\13') and new line (nl:'\10').
+//
+//   Unix: -lf
+//   Windows: -crlf
+//   Classic Mac: -cr
+//
+// In our implementation, we interpret the ASCII character of '\n'
+// as -lfcr. I.e., the ASCII sequence of nl: ('\10') and then 
+// cr ('\13').  This mirrors the actual mechanical process on a
+// manual carriage. The roller is moves the page down one line, and
+// then the carriage is set to the left margin.
+//
+// More importantly, it sets the carriage to column 0, before a 
+// new input line is processed, which can be associated with a
+// subsequent call to tabs_printf. As part of the processing the
+// next input line, the carriage is moved to the left margin.
 extern void tabs_printf(tabs_t handle, char *format, ...) {
-  // the format string is placed, in total, 
-  // onto the `file` buffer.
+  i_tabs_t *ref = handle;
 
-  char *buffer;      // a copy of `format` with directives filled
-  char *ptr;         // The relative start of `buffer`
-  int index;         // The current (relative) position in the `buffer`
-  int last_space;    // Used to determine where to break on a wrap
+  char *buffer;    // a copy of `format` with directives applied
+  char *str;       // The string within the `buffer` being processed
+  int index;       // The current position within the `str`
+
+//  int last_space;  // Used to determine where to break on a wrap
 
   // Process the directives (%) in format
   {
@@ -161,37 +191,36 @@ extern void tabs_printf(tabs_t handle, char *format, ...) {
      va_end(ap);
   }
 
-  ptr = buffer;
-  last_space = -1;
+  str = buffer;
   index = 0;
 
-  // Perform the initial indentation
-  if (c_pos == 0) {
-    print_spaces(file, indent);
-    c_pos = indent;
+  // move_to_left_margin: Carriage Return (but no linefeed.)
+  if (position(ref) == 0) {
+    print_spaces(file(ref), left_margin(ref));
+    position(ref) = left_margin(ref);
   }
 
   // Process one character at a time
-  // updating c_post, and index
-  // c_post will be within the body of the loop
-  while (ptr[index] != '\0') {
-    switch (ptr[index]) {
+  // updating position(), and index
+  // position() will be within the body of the loop
+  while (str[index] != '\0') {
+    switch (str[index]) {
       case '\t':
-        ptr[index]='\0';
-        fprintf(file, "%s", ptr);
-        ptr += index;
+        str[index]='\0';
+        fprintf(file(ref), "%s", str);
+        str += index;
         index = 0;
 
         // now add the amount of space need
         int space;
 
-        space = to_next_tab_stop(c_pos);
+        space = to_next_tab_stop(ref, position(ref));
         if (space > 0) {
-          print_spaces(file, space);
-          c_pos += space;
-          ptr ++;
+          print_spaces(file(ref), space);
+          position(ref) += space;
+          str ++;
 
-          last_space = -1;
+          last_bp(ref) = -1;
           break;
         }
 
@@ -199,100 +228,105 @@ extern void tabs_printf(tabs_t handle, char *format, ...) {
         // merge;
 
       case '\n': 
-        ptr[index]='\0';
-        fprintf(file, "%s\n", ptr);
-        ptr += index;
+        str[index]='\0';
+        fprintf(file(ref), "%s\n", str);
+        str += index;
         index = 0;
 
-        c_pos = 0;
-        while(ptr[1] == '\n') {
-          fprintf(file, "\n");
-          ptr++;
+        position(ref) = 0;
+        while(str[1] == '\n') {
+          fprintf(file(ref), "\n");
+          str++;
         }
 
-        if (ptr[1] != '\0') {
-          print_spaces(file, indent);
-          c_pos = indent;
+        // Are we done with the entire output
+        //if (str[1] == '\0') return;
+
+        if (str[1] != '\0') {
+          print_spaces(file(ref), left_margin(ref));
+          position(ref) = left_margin(ref);
         }
 
-        ptr++;
-        last_space = -1; 
+        str++;
+        last_bp(ref) = -1; 
 
         break;
 
       case ' ':
-        last_space = index;
+        last_bp(ref) = index;
         // merge;
 
       default:
-        if (c_pos < width) {
-          c_pos ++; index++;
+        if (position(ref) < right_margin(ref)) {
+          position(ref) ++; index++;
           break;
         }
 
         // W R A P functionality
-        if (last_space == -1) {
+        if (last_bp(ref) == -1) {
           // The word is taking up the entire space
           // make the last_space to be the next char;
-          last_space = index + 1;        
+          last_bp(ref) = index + 1;        
         }
 
         { 
-          char temp = ptr[last_space];
-          ptr[last_space]='\0';
-          fprintf(file, "%s\n", ptr);
-          ptr[last_space]=temp;
+          char temp = str[last_bp(ref)];
+          str[last_bp(ref)]='\0';
+          fprintf(file(ref), "%s\n", str);
+          str[last_bp(ref)]=temp;
         }
-        ptr += last_space -1;
+        str += last_bp(ref) -1;
         index = 0;
 
-        print_spaces(file, indent);
-        c_pos = indent;
+        print_spaces(file(ref), left_margin(ref));
+        position(ref) = left_margin(ref);
 
-        ptr ++;
-        ptr = skip_over_whitespace(ptr);
+        str ++;
+        str = skip_over_whitespace(str);
 
-        last_space = -1;
+        last_bp(ref) = -1;
         break;
     }
   }
 
   // Print out the residual string
-  fprintf(file, "%s", ptr);
+  fprintf(file(ref), "%s", str);
   free(buffer);
   return;
 }
 
 
-extern void tabs_close(tabs_t handle){
+extern void tabs_fclose(tabs_t handle){
   free((void *)handle);
 }
 
 
 // S T A T I C  F U N C T I O N S
 
-static int to_next_tab_stop(int c_pos) {
-  extern int width;
+static int to_next_tab_stop(i_tabs_t *ref, int position) {
 
-  if (c_pos + 8 > width) return -1;
+  if (position + 8 > right_margin(ref)) return -1;
+
+
   return 8;
 }
 
 static void print_spaces(FILE *file, int count) {
- for(int i=0; i < count-1; i++) fprintf(file, "%c", '-');
- fprintf(file, "*");
+
+ for(int i=0; i < count; i++) fprintf(file, "%c", '-');
+
 }
 
-static char * skip_over_whitespace(char *ptr) {      
+static char * skip_over_whitespace(char *str) {      
   
   while (true) {
-    switch (* ptr) {
+    switch (* str) {
       case ' ':
       case '\t':
-        ptr++;
+        str++;
         continue;
     }
-    return ptr;
+    return str;
   }
 }
 

@@ -42,12 +42,12 @@
 
 typedef void* tabs_t;
 
-extern tabs_t tabs_open(FILE *file);
+extern tabs_t tabs_fopen(FILE *file);
 extern void tabs_reset(tabs_t handle);
 extern void tabs_set_left_margin(tabs_t handle, int indent);   
 extern void tabs_set_right_margin(tabs_t handle, int width);   
 extern void tabs_set_stops(tabs_t handle, int pos[]);
 extern void tabs_set_stop_percent(tabs_t handle, int pos[]);
-extern void tab_printf(tabs_t handle, char *format, ...);
-extern void tabs_close(tabs_t handle);
+extern void tabs_printf(tabs_t handle, char *format, ...);
+extern void tabs_fclose(tabs_t handle);
 
