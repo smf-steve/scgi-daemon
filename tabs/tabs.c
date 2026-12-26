@@ -144,25 +144,9 @@ extern void tabs_set_stop_percent(tabs_t handle, int pos[]) {
 }
 
 
-//extern void tab_printf(tabs_t handle, char *format, ...);
-void tab_printf(FILE * file, char *format, ...);
-
-
-extern void tabs_close(tabs_t handle){
-  free((void *)handle);
-}
-
-
-
-
-
-
-
-void tab_printf(FILE * file, char *format, ...) {
+extern void tabs_printf(tabs_t handle, char *format, ...) {
   // the format string is placed, in total, 
   // onto the `file` buffer.
-
-  extern int c_pos;  // The current postion on the screen
 
   char *buffer;      // a copy of `format` with directives filled
   char *ptr;         // The relative start of `buffer`
@@ -280,6 +264,12 @@ void tab_printf(FILE * file, char *format, ...) {
 }
 
 
+extern void tabs_close(tabs_t handle){
+  free((void *)handle);
+}
+
+
+// S T A T I C  F U N C T I O N S
 
 static int to_next_tab_stop(int c_pos) {
   extern int width;
