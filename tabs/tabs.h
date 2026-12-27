@@ -38,8 +38,6 @@
 //        defined the total width of the tty.
 // 
 
-#define MAX_TABS (20)
-
 typedef void* tabs_t;
 
 extern tabs_t tabs_fopen(FILE *file);

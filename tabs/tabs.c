@@ -51,6 +51,15 @@ int main(int argc, char *argv[]) {
   tabs_t handle;
   handle = tabs_fopen(stdout);
 
+  tabs_printf(handle, "single line with %% %d in it\n", 22);
+  tabs_printf(handle, "oneline\ntwoline\nthird start: ");
+  tabs_printf(handle, "tab_start\ttab_end\n");
+  tabs_printf(handle, "pickup here then tab_start\ttab_end\n");
+
+  tabs_printf(handle, "This is a wrap, without any special characters in it except for the last newline character here\n");
+  tabs_printf(handle, "This is a wrap, caused by tabs\t\t\t\t\t\t\t\t\t\tend of the wrap");
+  tabs_printf(handle, "\n\ndone\n");
+
   tabs_printf(handle, "just print%d it", 22);
   tabs_printf(handle, "\n");
   tabs_printf(handle, "hello\thello%s\thello\nnewline", "+++++++");
@@ -63,6 +72,16 @@ int main(int argc, char *argv[]) {
 
   return 0;
 }
+
+ // just print22 it
+ // hello--------hello+++++++--------hello
+ // newline
+ // hello thello thello------------------------n e w l i n enewlinehello--------hello--------hello------------------------n e w l i n e"
+
+ // Lorem ipsum is a dummy or placeholder text commonly usedin graphic design, publishing, and web development. It is typically a corrupted version of De finibus bonorum et malorum");
+ //
+ // done");
+
 
 extern tabs_t tabs_fopen(FILE *file) {
   i_tabs_t *ref;
@@ -156,32 +175,64 @@ extern void tabs_set_stop_percent(tabs_t handle, int pos[]) {
   return;
 }
 
-// Line endings on various operating systems differ. The table
-// belows shows that a combination of the ASCII characters of
-// carriage return (cr: '\13') and new line (nl:'\10').
+
+// The ASCII characters that are used to denote a line ending 
+// on various operating systems differ. A line ending, when
+// related to a typewriter, is performed when the carriage is
+// returned so the print head is located at the left margin.
+// And the paper is advanced one line.  Hence, two distinct
+// operations are performed.
 //
-//   Unix: -lf
-//   Windows: -crlf
-//   Classic Mac: -cr
+// In the C programming language, a single character (an escape
+// sequence) is used to denote a newline ('\n'). In effect, is 
+// equivalent to two operations, as denoteded, by to ASCII
+// characters, a carriage return (CR: '\13') and line feed 
+// (LF:'\10'). It must also be noted, that '\n' character has 
+// been to the LF ASCII code--which as caused much confusion.
+
+// The table belows shows the combination of the ASCII 
+// characters used to denote an end of line. 
 //
+//   Unix:        -lf   # Line Feed
+//   Windows:     -crlf # Carriage Return followed by Line Feed
+//   Classic Mac: -cr   # carriage Return
+//
+
 // In our implementation, we interpret the ASCII character of '\n'
-// as -lfcr. I.e., the ASCII sequence of nl: ('\10') and then 
-// cr ('\13').  This mirrors the actual mechanical process on a
+// as -lfcr. I.e., the ASCII sequence of LF: ('\10') and then 
+// CR ('\13').  This mirrors the actual mechanical process on a
 // manual carriage. The roller is moves the page down one line, and
-// then the carriage is set to the left margin.
+// THEN the carriage is set to the left margin.
 //
-// More importantly, it sets the carriage to column 0, before a 
-// new input line is processed, which can be associated with a
-// subsequent call to tabs_printf. As part of the processing the
-// next input line, the carriage is moved to the left margin.
+// We, also, delay the setting the carriage to the left margin until
+// the first character of the new line. This ensures that if the next
+// line is NOT printed by `tab_printf`, no ill-effect is incurred.
+
+
+
+#define print_carriage_return(ref) \
+    print_spaces(file(ref), left_margin(ref)); \
+    position(ref) = left_margin(ref);
+
+
+#define print_string(ref, str)           \
+        str[index]='\0';                 \
+        fprintf(file(ref), "%s", str);   \
+        str +=index;                     \
+        index = 0;
+
+#define print_line_feed(ref)             \
+        fprintf(file(ref), "\n");        \
+        position(ref) = 0;
+
+
+
 extern void tabs_printf(tabs_t handle, char *format, ...) {
   i_tabs_t *ref = handle;
 
   char *buffer;    // a copy of `format` with directives applied
   char *str;       // The string within the `buffer` being processed
   int index;       // The current position within the `str`
-
-//  int last_space;  // Used to determine where to break on a wrap
 
   // Process the directives (%) in format
   {
@@ -194,10 +245,9 @@ extern void tabs_printf(tabs_t handle, char *format, ...) {
   str = buffer;
   index = 0;
 
-  // move_to_left_margin: Carriage Return (but no linefeed.)
-  if (position(ref) == 0) {
-    print_spaces(file(ref), left_margin(ref));
-    position(ref) = left_margin(ref);
+  // move_to_left_margin:
+  if (position(ref) == 0 && left_margin(ref) != 0) {
+    print_carriage_return(ref);
   }
 
   // Process one character at a time
@@ -206,18 +256,17 @@ extern void tabs_printf(tabs_t handle, char *format, ...) {
   while (str[index] != '\0') {
     switch (str[index]) {
       case '\t':
-        str[index]='\0';
-        fprintf(file(ref), "%s", str);
-        str += index;
-        index = 0;
+        print_string(ref, str);
+
+#define print_tab(ref)
 
         // now add the amount of space need
-        int space;
+        int num_spaces;
 
-        space = to_next_tab_stop(ref, position(ref));
-        if (space > 0) {
-          print_spaces(file(ref), space);
-          position(ref) += space;
+        num_spaces = to_next_tab_stop(ref, position(ref));
+        if (num_spaces > 0) {
+          print_spaces(file(ref), num_spaces);
+          position(ref) += num_spaces;
           str ++;
 
           last_bp(ref) = -1;
@@ -227,13 +276,11 @@ extern void tabs_printf(tabs_t handle, char *format, ...) {
         // if space <=0 this is effectively a newline
         // merge;
 
-      case '\n': 
-        str[index]='\0';
-        fprintf(file(ref), "%s\n", str);
-        str += index;
-        index = 0;
-
-        position(ref) = 0;
+      case '\n':
+        print_string(ref, str);
+        print_line_feed(ref);
+     
+        // Optimization: Consume multiple '\n'
         while(str[1] == '\n') {
           fprintf(file(ref), "\n");
           str++;
@@ -270,10 +317,10 @@ extern void tabs_printf(tabs_t handle, char *format, ...) {
         }
 
         { 
-          char temp = str[last_bp(ref)];
-          str[last_bp(ref)]='\0';
+          char temp = str[index];
+          str[index]='\0';
           fprintf(file(ref), "%s\n", str);
-          str[last_bp(ref)]=temp;
+          str[index]=temp;
         }
         str += last_bp(ref) -1;
         index = 0;
@@ -306,7 +353,6 @@ extern void tabs_fclose(tabs_t handle){
 static int to_next_tab_stop(i_tabs_t *ref, int position) {
 
   if (position + 8 > right_margin(ref)) return -1;
-
 
   return 8;
 }
