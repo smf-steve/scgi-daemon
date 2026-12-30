@@ -45,11 +45,11 @@ typedef struct {
 
 
 #define isEmptyString(s)  ((s != NULL) && (s[0] == '\0'))
+
 static int   isInteger(char * str, int * value_p);
 static int   tab_location(i_tabs_t *ref, int tab_count);
 static void  print_spaces(i_tabs_t *ref, int count);
 static char  *consume_extra_whitespace(char *str);    
-
 
 int main(int argc, char *argv[]) {
   tabs_t handle;
@@ -488,6 +488,8 @@ static int tab_location(i_tabs_t *ref, int tab_count) {
 
 
 static char * consume_extra_whitespace(char *str) {    
+  // Consume subsequent space and tabs, 
+  // leaving the last such character
 
   while (true) {
     switch (str[1]) {
