@@ -12,22 +12,22 @@
 #include "tabs.h"
 
 // ISSUE: if a sequence of \t-s occur at the wrap point
-//   all of the \t-s (within the sequence) are consumed 
-//   prior to the issuing the carriage return, i.e., the 
+//   all of the \t-s (within the sequence) are consumed
+//   prior to the issuing the carriage return, i.e., the
 //   print of the \n. A \t that occurs after the wrap
 //   point is retained.
 //
 // NOTE: that if a string is provided that is large
 //   enough to require wrapping, would typically not
-//   be using the tabbing facility.  HENCE, this 
+//   be using the tabbing facility.  HENCE, this
 //   issue should not be problematic.
-//   
+// 
 
 #define left_margin(h)  h->left_margin
 #define file(h)         h->file
 #define tab_stops(h)    h->tab_stops
 #define right_margin(h) h->right_margin
-#define position(h)     h->position 
+#define position(h)     h->position
 
 
 #define MAX_TABS        (20)
@@ -48,7 +48,7 @@ typedef struct {
 static int isInteger(char * str, int * value_p);
 static int tab_location(i_tabs_t *ref, int tab_count);
 static void print_spaces(i_tabs_t *ref, int count);
-static char * skip_over_whitespace(char *str);      
+static char * skip_over_whitespace(char *str);    
 
 
 int main(int argc, char *argv[]) {
@@ -69,7 +69,7 @@ int main(int argc, char *argv[]) {
   tabs_printf(handle, "FF/VT: 123\f45678\v91123456789212345678931234567894   \t 40\n");
   tabs_printf(handle, "VT/FF: 123\v45678\f91123456789212345678931234567894   \t 40\n");
   //tabs_printf(handle, "bell:  123\a4567891123456789212345678931234567894   \t 40\n");
-  tabs_printf(handle, "plain: 1234567891123456789212345678931234567894   \t 40\n");  
+  tabs_printf(handle, "plain: 1234567891123456789212345678931234567894   \t 40\n");
   tabs_printf(handle, "\n\n\n");    // multiple \n
   tabs_printf(handle, "hello\nhello\n");
   tabs_printf(handle, "");
@@ -145,7 +145,7 @@ extern void tabs_set_right_margin(tabs_t handle, int right_margin) {
   }
   right_margin(ref) = right_margin;
   return;
-}  
+}
 
 // User's View:
 //tabs is 1 relative
@@ -188,7 +188,7 @@ extern void tabs_set_stops(tabs_t handle, int column[]) {
       tab_stops(ref)[i] = INT_MAX;
       break;
     }
-    
+ 
     if (column[i] > right_margin(ref)) {
       tab_stops(ref)[i] = INT_MAX;
       break;
@@ -226,7 +226,7 @@ extern void tabs_set_stop_percent(tabs_t handle, int pos[]) {
 }
 
 
-// The ASCII characters that are used to denote a line ending 
+// The ASCII characters that are used to denote a line ending
 // on various operating systems differ. A line ending, when
 // related to a typewriter, is performed when the carriage is
 // returned so the print head is located at the left margin.
@@ -234,14 +234,14 @@ extern void tabs_set_stop_percent(tabs_t handle, int pos[]) {
 // operations are performed.
 //
 // In the C programming language, a single character (an escape
-// sequence) is used to denote a newline ('\n'). In effect, is 
+// sequence) is used to denote a newline ('\n'). In effect, is
 // equivalent to two operations, as denoteded, by to ASCII
-// characters, a carriage return (CR: '\13') and line feed 
-// (LF:'\10'). It must also be noted, that '\n' character has 
+// characters, a carriage return (CR: '\13') and line feed
+// (LF:'\10'). It must also be noted, that '\n' character has
 // been to the LF ASCII code--which as caused much confusion.
 
-// The table belows shows the combination of the ASCII 
-// characters used to denote an end of line. 
+// The table belows shows the combination of the ASCII
+// characters used to denote an end of line.
 //
 //   Unix:        -lf   # Line Feed
 //   Windows:     -crlf # Carriage Return followed by Line Feed
@@ -249,7 +249,7 @@ extern void tabs_set_stop_percent(tabs_t handle, int pos[]) {
 //
 
 // In our implementation, we interpret the ASCII character of '\n'
-// as -lfcr. I.e., the ASCII sequence of LF: ('\10') and then 
+// as -lfcr. I.e., the ASCII sequence of LF: ('\10') and then
 // CR ('\13').  This mirrors the actual mechanical process on a
 // manual carriage. The roller is moves the page down one line, and
 // THEN the carriage is set to the left margin.
@@ -285,7 +285,7 @@ extern void tabs_set_stop_percent(tabs_t handle, int pos[]) {
 #define print_LF(ref)                  \
   fprintf(file(ref), "\n");            \
   position(ref) = 1;                   \
-  str++;                             
+  str++;                          
 
 #define print_CR(ref)                  \
   print_spaces(ref, left_margin(ref)); \
@@ -306,11 +306,11 @@ extern void tabs_printf(tabs_t handle, char *format, ...) {
   // Process the directives (%) in format
   va_list ap;
   va_start(ap, format);
-  vasprintf(&buffer, format, ap); 
+  vasprintf(&buffer, format, ap);
   va_end(ap);
 
   //////////////////////////////
-  // Initialize 
+  // Initialize
   str = buffer;
   break_point = 0;
   end = 0;
@@ -417,18 +417,18 @@ extern void tabs_printf(tabs_t handle, char *format, ...) {
         //if (position(ref) < right_margin(ref)) {
         //  break;
         //}
-     
+  
 
         // W R A P functionality
         if (break_point == 0) {
           // The word is taking up the entire space
           // str[end] is the char right after the right margin
-          break_point = end;        
+          break_point = end;      
         }
 
         // print str[0] ... str[break_point]
         // Setting end to break point means that I have
-        // to rescan from  break_point ... old_end 
+        // to rescan from  break_point ... old_end
 
         char temp;
         end   = break_point;
@@ -486,8 +486,8 @@ static int tab_location(i_tabs_t *ref, int tab_count) {
 }
 
 
-static char * skip_over_whitespace(char *str) {      
-  
+static char * skip_over_whitespace(char *str) {    
+
   while (true) {
     switch (str[1]) {
       case ' ':
